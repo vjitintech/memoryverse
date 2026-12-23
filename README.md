@@ -10,6 +10,7 @@ This repository holds Layer A, the browser universe (Phase 1, plus parts of Phas
 | `universe.js` | Experience | Three.js scene: galaxy, planets, threads, portals, memory worlds. Knows nothing about AI or storage. |
 | `engine.js` | AI memory and sync | Import, SHA-256 duplicate check, dates and GPS, thumbnails, storage, AI reading queue, search, companion. Knows nothing about 3D. |
 | `capsule.js` | Passing on | Memory capsules: a ZIP with `memoryverse.json` and the originals, optionally locked with AES-GCM. |
+| `voice.js` | Voice | Speaks with the device's own voices (Web Speech API) in English and ten Indian languages. No voice service or key. |
 | `app.js`, `index.html` | Interface | Joins the two. |
 | `sample.js` | Sample data | Fictional universe, drawn in code and never saved. |
 
@@ -21,7 +22,7 @@ Rendering never waits for AI: a memory appears as soon as its file is read, puls
 python3 -m http.server 8000
 ```
 
-Open http://localhost:8000. Outside the Claude artifact host there is no AI or voice: memories are kept in
+Open http://localhost:8000. Outside the Claude artifact host there is no AI: memories are kept in
 that browser (IndexedDB) and Ask becomes a plain search. The host services are all reached through
 `claude.use(...)` in `engine.js`; that is the seam where FastAPI, PostgreSQL + pgvector and S3 go.
 
@@ -30,6 +31,8 @@ that browser (IndexedDB) and Ask becomes a plain search. The host services are a
 - **Own words win.** Claude never guesses who a person is. People, place and occasion come from the owner's
   words (typed or spoken) and are labelled that way. AI text never overwrites them.
 - **Capture** takes the description first, then opens the camera or recorder and attaches the words.
+- **Voice** uses the best voice installed on the device. Voices that send text to the internet are labelled and never
+  picked automatically. Claude writes stories and answers in the chosen language where it is available.
 - **Pass on** copies memories to any other MemoryVerse. One capsule file opens on any number of devices; everything
   in it is validated on arrival, and duplicates are recognised by file fingerprint.
 
@@ -46,7 +49,7 @@ IDs refer to the MemoryVerse feature catalogue.
 | Companion (045-056) | 046, 047, 049-051, 056 | 045 no avatar; 048 not recordings; 052; 053 stop only; 054 | 055 |
 | Storytelling (057-066) | 060, 063, 065 | 057, 062, 064 | 058, 059, 061, 066 |
 | Family (067-074) | | 068, 073 by passing on chosen memories | 067, 069-072, 074 |
-| Personalisation (075-085) | 082, 083 | 077; 081 captions and keyboard | 075, 076, 078-080, 084, 085 |
+| Personalisation (075-085) | 078, 082, 083 | 077; 080 stories and answers, not the interface; 081 captions and keyboard | 075, 076, 079, 084, 085 |
 | Privacy (086-096) | 086, 088, 089, 092, 093, 095, 096 | 087 host-managed encryption; 091 by capsule | 090, 094 |
 | Continuous universe (097-108) | 097, 100, 101, 103-107 | 098, 099 when files are chosen; 108 | 102 |
 
