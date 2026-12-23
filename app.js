@@ -83,61 +83,154 @@ async function play(items, about) {
 function stopPlay() { if (!playing) return; const p = playing; p.on = false; playing = null; p.skip?.(); try { E.caps.tts?.stop(); } catch {} document.body.classList.remove('playing'); work(); if (U.mode === 'world') worldButtons(); }
 
 /* ---------- panels ---------- */
-function openPanel(name, title, body) { panel = name; $('phead').textContent = title; const keep = $('pbody').dataset.n === name ? $('pbody').scrollTop : 0; $('pbody').dataset.n = name; $('pbody').replaceChildren(...[body].flat(9).filter(Boolean)); $('panel').hidden = false; $('pbody').scrollTop = keep; nav(); }
-function closePanel() { document.querySelectorAll('#media video,#media audio').forEach(v => v.pause()); panel = null; $('panel').hidden = true; nav(); }
+function openPanel(name, title, body) { if (name !== 'capture') endLive(); panel = name; $('phead').textContent = title; const keep = $('pbody').dataset.n === name ? $('pbody').scrollTop : 0; $('pbody').dataset.n = name; $('pbody').replaceChildren(...[body].flat(9).filter(Boolean)); $('panel').hidden = false; $('pbody').scrollTop = keep; nav(); }
+function closePanel() { endLive(); sel = null; if (dictTo) { E.caps.dictation?.stop(); dictTo = null; } document.querySelectorAll('#media video,#media audio').forEach(v => v.pause()); panel = null; $('panel').hidden = true; nav(); }
 $('pclose').onclick = closePanel;
-const TABS = [['universe', 'Universe', () => { closePanel(); setView(null); if (U.mode === 'world') U.leaveWorld(); U.home(); }], ['memories', 'Memories', showMemories], ['explore', 'Explore', showExplore], ['sync', 'Sync', showSync], ['privacy', 'Privacy', showPrivacy]];
+const TABS = [['universe', 'Universe', () => { closePanel(); setView(null); if (U.mode === 'world') U.leaveWorld(); U.home(); }], ['memories', 'Memories', () => { sel = null; showMemories(); }], ['explore', 'Explore', showExplore], ['sync', 'Sync', showSync], ['privacy', 'Privacy', showPrivacy]];
 function nav() { const cur = panel || (U?.mode === 'universe' ? 'universe' : ''); $('nav').replaceChildren(...TABS.map(([k, t, f]) => btn(t, f, '', { 'aria-current': cur === k }))); }
-function grid(items, n = 60) {
+let sel = null; // ids chosen in Memories, or null when not choosing
+function grid(items, n = 60, choose) {
   const box = h('div', { className: 'grid' }); let at = 0; const more = btn('Show more', add);
-  function add() { items.slice(at, at += n).forEach(m => { const c = h('canvas', { width: 240, height: 180 }); paintCard(c, m).catch(() => {}); box.append(h('button', { type: 'button', onclick: () => openMemory(m.id), title: E.titleOf(m) + ', ' + nice(m.date) }, c, h('span', { textContent: E.titleOf(m) }))); }); more.hidden = at >= items.length; }
+  function add() { items.slice(at, at += n).forEach(m => { const c = h('canvas', { width: 240, height: 180 }); paintCard(c, m).catch(() => {}); const b = h('button', { type: 'button', onclick: () => { if (!choose) return openMemory(m.id); sel.has(m.id) ? sel.delete(m.id) : sel.add(m.id); choose(); }, title: E.titleOf(m) + ', ' + nice(m.date) }, c, h('span', { textContent: E.titleOf(m) })); b.dataset.id = m.id; if (choose) b.setAttribute('aria-pressed', sel.has(m.id)); box.append(b); }); more.hidden = at >= items.length; }
   add(); return [box, more];
 }
 const note = (t, c = '') => h('p', { className: 'note ' + c, textContent: t });
 function showMemories() {
+  const nameless = showDemo ? [] : all().filter(m => /photo|video|audio/.test(m.kind) && !m.people.length && !m.note);
   const by = {}; all().forEach(m => (by[m.date.slice(0, 7)] ??= []).push(m)); const ks = Object.keys(by).sort().reverse();
   const jump = h('input', { type: 'date', id: 'jump' }); jump.onchange = () => { const L = all(); if (!jump.value || !L.length) return; const t = s => +new Date(s), n = L.reduce((a, b) => Math.abs(t(b.date) - t(jump.value)) < Math.abs(t(a.date) - t(jump.value)) ? b : a); openMemory(n.id); };
   const box = h('div', { style: 'display:grid;gap:18px' }), more = btn('Earlier months', add); let at = 0;
-  function add() { ks.slice(at, at += 12).forEach(k => { const [y, m] = k.split('-'); box.append(h('section', {}, h('h3', { textContent: new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) }), ...grid(by[k].slice().reverse(), 12))); }); more.hidden = at >= ks.length; } add();
-  openPanel('memories', 'Memories', [ks.length ? h('label', { className: 'f' }, h('span', { textContent: 'Go to the memory nearest a date' }), jump) : note('Nothing here yet. Add photos, videos, recordings, chat exports or documents.'), box, more]);
+  const bar = h('div', { className: 'bar' }), choose = sel && (() => { box.querySelectorAll('[data-id]').forEach(b => b.setAttribute('aria-pressed', sel.has(b.dataset.id))); const n = sel.size, L = () => [...sel].map(get).filter(Boolean); bar.replaceChildren(h('span', { textContent: n ? n + ' chosen' : 'Tap the ones you want' }), btn('Edit details', () => editMany([...sel]), 'main', { disabled: !n }), btn('Pass on', () => passOn(L()), 'main', { disabled: !n })); });
+  function add() { ks.slice(at, at += 12).forEach(k => { const [y, m] = k.split('-'); box.append(h('section', {}, h('h3', { textContent: new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) }), choose && btn('Choose the whole month', () => { const all = by[k].every(m => sel.has(m.id)); by[k].forEach(m => all ? sel.delete(m.id) : sel.add(m.id)); choose(); }, 'quiet', { style: 'margin-bottom:8px' }), ...grid(by[k].slice().reverse(), 12, choose))); }); more.hidden = at >= ks.length; } add(); choose && choose(); const mine = !showDemo && ks.length;
+  openPanel('memories', 'Memories', [mine && h('div', { className: 'row' }, btn(sel ? 'Stop choosing' : 'Choose several', () => { sel = sel ? null : new Set(); showMemories(); }, 'quiet', { 'aria-pressed': !!sel })), !sel && nameless.length > 0 && btn(`Tell me about ${nameless.length} without names`, () => editMemory(nameless[0].id, nameless.slice(1).map(m => m.id)), 'main'), ks.length ? h('label', { className: 'f' }, h('span', { textContent: 'Go to the memory nearest a date' }), jump) : note('Nothing here yet. Add photos, videos, recordings, chat exports or documents.'), box, more, choose && bar]);
 }
 function showExplore() {
   const L = all(), chips = (k, title, empty, lead) => { const n = new Map(); L.forEach(m => [].concat(m[k] || []).forEach(v => { if (v) n.set(v, [...(n.get(v) || []), m]); })); const a = [...n].sort((x, y) => y[1].length - x[1].length).slice(0, 40); return h('section', {}, h('h3', { textContent: title }), a.length ? h('div', { className: 'chips' }, a.map(([v, ms]) => h('button', { type: 'button', onclick: () => show(ms, lead + v) }, v, h('i', { textContent: ms.length })))) : note(empty)); };
+  const fam = h('textarea', { id: 'x-names', rows: 3, value: E.prefs.names || '', placeholder: 'my daughter = her name\nmy mother = her name' }); fam.onchange = () => { E.prefs.names = fam.value.slice(0, 1000); E.savePrefs(); };
   const y = new Set(L.map(m => m.date.slice(0, 4))), md = E.day(new Date()).slice(5), today = L.filter(m => m.date.slice(5) === md), stars = L.filter(m => m.star), last = [...y].sort().pop();
   openPanel('explore', 'Explore', [h('section', {}, h('h3', { textContent: 'Journeys' }), h('div', { className: 'chips' }, stars.length > 1 && btn('Most important moments', () => show(stars, 'Important moments')), today.length && btn('On this day', () => show(today, 'On this day')), last && btn('Recap of ' + last, () => play(L.filter(m => m.date.startsWith(last)), 'the year ' + last)), L.length > 1 && btn('My whole life so far', () => play(L, 'a whole life so far')))),
-    chips('people', 'People', 'Add names to a memory and the person appears here. MemoryVerse does not recognise faces.', 'With '), chips('event', 'Events', 'Events appear once memories are read or edited.', ''), chips('place', 'Places', 'Places appear once memories are read or edited.', '')]);
+    chips('people', 'People', 'Name people in your own words and they appear here. MemoryVerse does not recognise faces.', 'With '), !showDemo && h('label', { className: 'f' }, h('span', { textContent: 'Family names, one on each line. When you say “my daughter”, her name is used.' }), fam), chips('event', 'Events', 'Events appear once memories are read or edited.', ''), chips('place', 'Places', 'Places appear once memories are read or edited.', '')]);
 }
-const from = { camera: 'from the camera', name: 'from the file name', file: 'file date, please check', chat: 'from the chat', ai: 'written by AI', you: 'written by you', sample: 'sample' };
+const from = { camera: 'from the camera', name: 'from the file name', file: 'file date, please check', chat: 'from the chat', ai: 'written by AI', you: 'written by you', note: 'from your words', passed: 'from the sender', capture: 'when captured', sample: 'sample' };
 async function openMemory(id) {
   const m = get(id); if (!m) return; const s = !!m.sample, src = m.src || {}, box = h('div', { id: 'media' });
   if (m.paint) { const c = h('canvas', { width: 960, height: 720 }); m.paint(c.getContext('2d'), 960, 720); box.append(c); }
-  const F = {}, field = (k, t, v, type = 'input', extra = {}) => { F[k] = h(type, { id: 'f-' + k, value: v, disabled: s, ...extra }); F[k].dataset.was = v; return h('label', { className: 'f' }, h('span', {}, t, src[k] && h('i', { textContent: from[src[k]] })), F[k]); };
-  const saveB = btn('Save changes', async () => {
-    const p = { src: { ...src } }; for (const k in F) if (F[k].value !== F[k].dataset.was) { if (k === 'date' && !F[k].value) continue; p[k] = k === 'people' ? F[k].value.split(',').map(x => x.trim()).filter(Boolean) : F[k].value.trim(); p.src[k] = 'you'; }
-    try { await E.update(id, p); saveB.textContent = 'Saved'; sig = ''; rebuild(); setTimeout(() => panel === 'memory' && openMemory(id), 700); } catch { saveB.textContent = 'Not saved. Try again'; }
-  }, 'main');
   const star = btn(m.star ? 'Important' : 'Mark as important', async () => { if (s) { m.star = !m.star; } else await E.update(id, { star: !m.star }).catch(() => {}); sig = ''; rebuild(); openMemory(id); }, 'quiet', { 'aria-pressed': !!m.star });
   const del = btn('Delete', () => { if (del.dataset.sure) { del.disabled = true; E.remove(id).then(() => { closePanel(); rebuild(); }, () => { del.disabled = false; del.textContent = 'Could not delete. Try again'; }); } else { del.dataset.sure = 1; del.textContent = 'Delete for good?'; } });
   const ai = h('input', { type: 'checkbox', id: 'f-ai', checked: m.ai !== false, disabled: s, onchange: () => E.update(id, { ai: ai.checked }).catch(() => { ai.checked = !ai.checked; }) });
   const near = all().filter(x => x.id !== id).map(x => [x.people.filter(p => m.people.includes(p)).length + (m.event && x.event === m.event ? 3 : 0) + (m.place && x.place === m.place ? 2 : 0), x]).filter(x => x[0] > 1).sort((a, b) => b[0] - a[0]).slice(0, 6).map(x => x[1]);
-  openPanel('memory', E.titleOf(m), [box, h('p', { className: 'note', textContent: nice(m.date) + (m.place ? ', ' + m.place : '') + (m.status === 'reading' ? '. Claude is reading this one.' : '') }), m.text && h('div', { className: 'text', textContent: m.text }),
-    h('div', { className: 'row' }, star, btn('Fly there', () => { closePanel(); if (U.mode === 'world') U.leaveWorld(); U.flyTo(m.date.slice(0, 4)); }), !s && del),
-    field('title', 'Title', m.title), field('summary', 'What it shows', m.summary, 'textarea', { rows: 3 }), h('div', { className: 'two' }, field('date', 'Date', m.date, 'input', { type: 'date' }), field('place', 'Place', m.place)), h('div', { className: 'two' }, field('people', 'People, with commas', m.people.join(', ')), field('event', 'Event', m.event)),
-    s ? note('This is a sample memory. Yours can be edited here.') : [saveB, h('label', { className: 'sw' }, ai, 'Claude may read this memory')], near.length > 0 && h('section', {}, h('h3', { textContent: 'Connected memories' }), ...grid(near))]);
-  const u = await E.original(m); if (!u) { if (m.kind === 'audio' && !s) box.replaceWith(note('This recording is stored on the device where you added it.')); else if (!m.paint) box.remove(); return; }
+  const fact = (k, t, v) => v && [h('dt', { textContent: t }), h('dd', {}, v, src[k] && src[k] !== 'sample' && h('i', { textContent: from[src[k]] }))];
+  openPanel('memory', E.titleOf(m), [box, m.from && note('Passed on by ' + m.from), m.status === 'reading' && note('Claude is reading this one.'), m.note && h('p', { className: 'say', textContent: m.note }), m.summary && h('p', { className: m.note ? 'note' : 'say', textContent: m.summary }),
+    h('dl', { className: 'facts' }, [fact('date', 'When', nice(m.date)), fact('people', 'Who', m.people.join(', ')), fact('event', 'Occasion', m.event), fact('place', 'Where', m.place)].flat().filter(Boolean)),
+    !s && !m.people.length && !m.note && note('Nobody is named here yet. Claude does not guess who people are, so tell it in your own words.'),
+    h('div', { className: 'row' }, !s && btn('Edit details', () => editMemory(id), 'main'), !s && btn('Pass on', () => passOn([m])), star, btn('Fly there', () => { closePanel(); if (U.mode === 'world') U.leaveWorld(); U.flyTo(m.date.slice(0, 4)); }), !s && del),
+    m.text && h('div', { className: 'text', textContent: m.text }), s ? note('This is a sample memory. Yours can be edited and passed on.') : h('label', { className: 'sw' }, ai, 'Claude may read this memory'), near.length > 0 && h('section', {}, h('h3', { textContent: 'Connected memories' }), ...grid(near))]);
+  const u = await E.original(m); if (!u) { if (m.kind === 'audio' && !s || m.device) box.replaceWith(note('The original is stored on the device where you added it.')); else if (!m.paint) box.remove(); return; }
   if (m.kind === 'photo') box.append(h('img', { src: u, alt: m.summary || E.titleOf(m) })); else if (m.kind === 'video' || m.kind === 'audio') box.append(h(m.kind, { src: u, controls: true, playsInline: true })); else box.replaceWith(h('a', { href: u, target: '_blank', textContent: 'Open the original file', style: 'color:var(--hot)' }));
+}
+
+/* ---------- telling MemoryVerse about a moment ---------- */
+const EX = 'For example: Aamani with my daughter on pre-Christmas evening, Pedda church, Kurnool';
+let dictTo = null;
+function words(id, label, value, ph = EX) {
+  const t = h('textarea', { id, value, rows: 3, placeholder: ph, maxLength: 2000 }), mic = E.caps.dictation && btn('Speak', () => { const d = E.caps.dictation; if (dictTo) return d.stop(); dictTo = { t, b: mic, was: t.value.trim() }; d.start().catch(e => { dictTo = null; if (e?.code === 'not_granted') mic.remove(); }); });
+  return [t, h('div', {}, h('label', { className: 'f' }, h('span', { textContent: label }), t), mic && h('div', { className: 'row', style: 'margin-top:8px' }, mic))];
+}
+function fields(v, src = {}, bulk) {
+  const F = {}, f = (k, t, val, type = 'text') => { F[k] = h('input', { id: 'f-' + k, type, value: val || '' }); F[k].dataset.was = val || ''; return h('label', { className: 'f' }, h('span', {}, t, src[k] && h('i', { textContent: from[src[k]] })), F[k]); };
+  const el = h('div', { className: 'form' }, !bulk && f('title', 'Title', v.title), f('people', bulk ? 'Add people, with commas' : 'Who, with commas', (v.people || []).join(', ')), f('event', 'Occasion', v.event), f('place', 'Where', v.place), f('date', bulk ? 'Date, only if the same for all' : 'When', v.date, 'date')); let told = {};
+  return { el, F, fill(x) { for (const k in F) { const n = k === 'people' ? (x.people || []).join(', ') : x[k]; if (n) { F[k].value = n; told[k] = n; } } },
+    read() { const p = {}, s = {}; for (const k in F) { const val = F[k].value.trim(); if (val === F[k].dataset.was || k === 'date' && !val) continue; p[k] = k === 'people' ? [...new Set(val.split(',').map(x => x.trim()).filter(Boolean))] : val; s[k] = told[k] === val ? 'note' : 'you'; } return { p, s }; } };
+}
+function filler(t, form, date) {
+  if (!E.caps.sample) return null; const b = btn('Fill in the details from my words', async () => { if (!t.value.trim()) return t.focus(); b.disabled = true; b.textContent = 'Reading your words'; try { form.fill(await E.understand(t.value.trim(), date)); b.textContent = 'Filled in. Check, then save'; b.dataset.done = 1; } catch (e) { b.textContent = e?.code === 'not_granted' ? 'Claude was not allowed. Fill them in below' : 'Did not work. Try again'; } b.disabled = false; }); t.addEventListener('input', () => { b.textContent = 'Fill in the details from my words'; delete b.dataset.done; }); return b;
+}
+const strip = L => h('div', { className: 'strip' }, L.slice(0, 12).map(m => { const c = h('canvas', { width: 240, height: 180 }); paintCard(c, m).catch(() => {}); return c; }), L.length > 12 && h('span', { textContent: 'and ' + (L.length - 12) + ' more' }));
+function editMemory(id, rest = []) {
+  const m = get(id); if (!m) return; const c = h('canvas', { width: 640, height: 480, className: 'big' }); paintCard(c, m).catch(() => {}); const [t, tw] = words('f-note', 'In your own words: who, where, which occasion', m.note || ''), form = fields(m, m.src), fill = filler(t, form, m.date), next = () => rest.length ? editMemory(rest[0], rest.slice(1)) : openMemory(id);
+  const save = btn(rest.length ? 'Save and next' : 'Save details', async () => {
+    const { p, s } = form.read(), n = t.value.trim(); p.src = { ...m.src, ...s }; if (n !== (m.note || '')) { p.note = n; p.src.note = 'you'; if (n && !fill?.dataset.done) { p.sort = true; p.status = 'new'; } } if (fill?.dataset.done) p.sort = false;
+    save.disabled = true; try { await E.update(id, p); sig = ''; rebuild(); status(); if (E.prefs.ai) E.readAll(); next(); } catch { save.disabled = false; save.textContent = 'Not saved. Try again'; }
+  }, 'main');
+  openPanel('edit', 'Edit details', [rest.length > 0 && note(rest.length + ' more after this one'), c, tw, fill, form.el, h('div', { className: 'row' }, save, btn(rest.length ? 'Skip' : 'Cancel', next))]);
+}
+function editMany(ids) {
+  sel = null; const L = ids.map(get).filter(Boolean); if (!L.length) return; if (L.length === 1) return editMemory(L[0].id); const [t, tw] = words('f-note', 'In your own words, for all ' + L.length, ''), form = fields({}, {}, true), fill = filler(t, form, L[0].date);
+  const save = btn('Save to all ' + L.length, async () => {
+    const { p, s } = form.read(), n = t.value.trim(); save.disabled = true; let bad = 0;
+    for (const m of L) { const q = { ...p, src: { ...m.src, ...s } }; if (p.people) q.people = [...new Set([...m.people, ...p.people])]; if (n) { q.note = m.note && m.note !== n ? m.note + '\n' + n : n; q.src.note = 'you'; if (!fill?.dataset.done) { q.sort = true; q.status = 'new'; } } try { await E.update(m.id, q); } catch { bad++; } }
+    sig = ''; rebuild(); if (bad) { save.disabled = false; save.textContent = bad + ' not saved. Try again'; return; } if (E.prefs.ai) E.readAll(); closePanel(); status();
+  }, 'main');
+  openPanel('edit', L.length + ' memories', [strip(L), note('What you enter goes on every one of these. Anything left blank stays as it is.'), tw, fill, form.el, h('div', { className: 'row' }, save, btn('One by one instead', () => editMemory(L[0].id, L.slice(1).map(m => m.id))))]);
+}
+
+/* ---------- capture: say what it is, then take it ---------- */
+let live = null;
+const phone = matchMedia('(pointer:coarse)').matches;
+function endLive() { if (live) { live.rec?.state === 'recording' && (live.drop = true, live.rec.stop()); live.stream.getTracks().forEach(t => t.stop()); live = null; } }
+function showCapture(msg) {
+  endLive(); const [t, tw] = words('c-note', 'First, say what this moment is', ls.get('mv-draft') || ''), keep = () => ls.set('mv-draft', t.value); t.addEventListener('input', keep); const more = h('p', { className: 'note', id: 'c-msg', textContent: msg || '' });
+  const input = (accept, cap) => { const i = h('input', { type: 'file', accept, hidden: true }); if (cap) i.setAttribute('capture', 'environment'); i.onchange = () => got([...i.files]); return i; }, ip = input('image/*', 1), iv = input('video/*', 1), ia = input('audio/*');
+  const got = f => { if (!f.length) return; const n = t.value.trim(); take(f, { capture: true, note: n }); showCapture(n ? 'Added with your words. Take another of the same moment, or change the words for a new one.' : 'Added. You can describe it from its page.'); };
+  const cam = (video, i) => () => phone || !navigator.mediaDevices?.getUserMedia ? i.click() : view(video, i);
+  const view = async (video, i) => { ls.set('mv-cap', '1'); try { live = { stream: await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 } }, audio: video }) }; } catch { more.textContent = 'The camera is not available here. Choose a file instead.'; return i.click(); } finally { ls.set('mv-cap', ''); }
+    const v = h('video', { muted: true, autoplay: true, playsInline: true, srcObject: live.stream }), shot = video ? recorder(v, 'video', got) : btn('Take the photo', () => { const c = h('canvas', { width: v.videoWidth, height: v.videoHeight }); c.getContext('2d').drawImage(v, 0, 0); c.toBlob(b => got([new File([b], stampName('photo', 'jpg'), { type: 'image/jpeg' })]), 'image/jpeg', .95); }, 'main');
+    stage.replaceChildren(h('div', { id: 'media' }, v), h('p', { className: 'say', textContent: t.value.trim() }), h('div', { className: 'row' }, shot, btn('Cancel', () => showCapture()))); };
+  const voice = async () => { ls.set('mv-cap', '1'); try { live = { stream: await navigator.mediaDevices.getUserMedia({ audio: true }) }; } catch { more.textContent = 'This app cannot use the microphone directly. Record in your phone’s recorder, then choose the recording here.'; if (!ia.dataset.shown) { ia.dataset.shown = 1; stage.append(btn('Choose a recording', () => ia.click())); } return; } finally { ls.set('mv-cap', ''); }
+    stage.replaceChildren(h('p', { className: 'say', textContent: 'Voice note' }), h('div', { className: 'row' }, recorder(null, 'audio', got), btn('Cancel', () => showCapture()))); };
+  const write = () => { const n = t.value.trim(); if (!n) return t.focus(); got([new File([n], stampName('note', 'txt'), { type: 'text/plain' })]); };
+  const stage = h('div', { className: 'stage' }, h('div', { className: 'four' }, btn('Take a photo', cam(false, ip), 'main'), btn('Record a video', cam(true, iv), 'main'), btn('Record a voice note', voice), btn('Keep the words only', write)));
+  openPanel('capture', 'Capture a moment', [tw, more, stage, ip, iv, ia, note('Your words travel with the memory and decide who, where and which occasion. The date is today.'), h('div', { className: 'row' }, btn('Clear the words', () => { t.value = ''; keep(); more.textContent = ''; t.focus(); }), btn('Add existing files', pick))]);
+}
+const stampName = (k, e) => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${k} ${E.day(d)} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}.${e}`; };
+function recorder(v, kind, done) {
+  const b = btn('Start recording', () => {
+    if (live.rec) return live.rec.stop(); const me = live, parts = [], type = (kind === 'video' ? ['video/mp4', 'video/webm'] : ['audio/mp4', 'audio/webm']).find(x => MediaRecorder.isTypeSupported(x)), rec = me.rec = new MediaRecorder(me.stream, { ...(type && { mimeType: type }), videoBitsPerSecond: 5e6 }), t0 = Date.now(); const tick = setInterval(() => { const s = (Date.now() - t0) / 1000 | 0; b.textContent = `Stop, ${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`; }, 500);
+    rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = () => { clearInterval(tick); if (me.drop) return; const mime = (rec.mimeType || type || kind + '/webm').split(';')[0]; done([new File(parts, stampName(kind === 'video' ? 'video' : 'voice note', mime.includes('mp4') ? (kind === 'video' ? 'mp4' : 'm4a') : 'webm'), { type: mime })]); }; rec.start(1000); b.textContent = 'Stop, 0:00';
+  }, 'main'); return b;
+}
+
+/* ---------- passing on to another MemoryVerse ---------- */
+function passOn(list) {
+  sel = null; const who = h('input', { id: 'p-me', value: E.prefs.me || '', maxLength: 60, autocomplete: 'name' }), det = h('input', { type: 'checkbox', id: 'p-det', checked: true }), code = h('input', { id: 'p-code', autocomplete: 'off', placeholder: 'Leave empty for none' }), out = h('div', { className: 'stage' });
+  const go = btn(list.length === 1 ? 'Prepare this memory' : `Prepare ${list.length} memories`, async () => {
+    go.disabled = true; go.textContent = 'Preparing'; try {
+      if (who.value.trim() !== E.prefs.me) { E.prefs.me = who.value.trim(); E.savePrefs(); } const r = await E.pack(list, { from: who.value.trim(), details: det.checked, code: code.value.trim() }), name = `MemoryVerse ${E.titleOf(list[0]).replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40) || 'memories'}${list.length > 1 ? ' and ' + (r.count - 1) + ' more' : ''}.zip`, state = h('p', { className: 'note' });
+      const send = btn('Send to a device', async () => { state.textContent = ''; try { if (await give(r.blob, name)) state.textContent = 'Handed over. Send the same capsule again to reach more devices.'; } catch (e) { state.textContent = e?.code === 'host_unavailable' || e?.code === 'unavailable' ? 'This app cannot hand over files. Open MemoryVerse in a browser to pass it on.' : 'That did not work. Try again in a moment.'; } }, 'main');
+      out.replaceChildren(...[h('p', { className: 'say', textContent: `Your capsule is ready: ${r.count} ${r.count === 1 ? 'memory' : 'memories'}, ${Math.max(.1, r.blob.size / 1048576).toFixed(1)} MB.` }), r.missing.length > 0 && note(`${r.missing.length} left out, because the original is on another device.`, 'bad'), h('div', { className: 'row' }, send), state, h('section', {}, h('h3', { textContent: 'On each receiving device' }), h('ol', {}, ['Get the capsule there, for example with AirDrop, Quick Share, a cable or email.', 'Open MemoryVerse and press Add.', 'Choose the capsule' + (code.value.trim() ? ', enter the passcode' : '') + ' and press Keep.'].map(x => h('li', { textContent: x }))))].filter(Boolean));
+      go.hidden = true; out.scrollIntoView({ block: 'start' });
+    } catch (e) { go.disabled = false; go.textContent = 'Try again'; out.replaceChildren(note(e?.message || 'Could not prepare it.', 'bad')); }
+  }, 'main'); const again = () => { go.hidden = false; go.disabled = false; go.textContent = 'Prepare again'; out.replaceChildren(); }; [det, code, who].forEach(x => x.addEventListener('input', again));
+  openPanel('pass', 'Pass on', [strip(list), note('Sends a copy to another MemoryVerse. One capsule opens on as many phones and computers as you like, and yours stays here.'), h('label', { className: 'sw' }, det, 'Include who, where, occasion and my words'), list.some(m => m.people.some(p => /^(my|our) /i.test(p))) && note('Some people are named only as “My …”. That will read wrongly in someone else’s universe, so consider editing in their names first.'), h('div', { className: 'form' }, h('label', { className: 'f' }, h('span', { textContent: 'From' }), who), h('label', { className: 'f' }, h('span', { textContent: 'Passcode for the capsule' }), code)), note('Photos and videos go unchanged, including any location the camera saved in them. If you set a passcode, tell it to the other person separately; it cannot be recovered.'), go, out]);
+}
+async function give(blob, name) {
+  if (E.caps.downloads) { try { await E.caps.downloads.save({ filename: name, data: blob }); return true; } catch (e) { if (e?.code === 'declined') return false; throw e; } }
+  if (window.claude) throw { code: 'unavailable' }; const f = new File([blob], name, { type: 'application/zip' });
+  if (navigator.canShare?.({ files: [f] })) try { await navigator.share({ files: [f] }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  const a = h('a', { href: URL.createObjectURL(blob), download: name }); a.click(); return true;
+}
+async function receive(file, code) {
+  let c; const again = msg => { const i = h('input', { id: 'r-code', autocomplete: 'off' }), f = h('form', { className: 'form', onsubmit: e => { e.preventDefault(); receive(file, i.value.trim()); } }, h('label', { className: 'f' }, h('span', { textContent: 'Passcode' }), i), h('button', { className: 'main', textContent: 'Open the capsule' })); openPanel('receive', 'A locked capsule', [note(msg, code ? 'bad' : ''), f]); i.focus(); };
+  if (code) openPanel('receive', 'Opening', [note('Unlocking the capsule')]);
+  try { c = await E.openCapsule(file, code); } catch (e) { return code ? again(e.message) : openPanel('receive', 'Not added', [note(e.message, 'bad')]); }
+  if (c.locked) return again('Ask the person who sent it for the passcode.');
+  const L = Array.isArray(c.manifest.items) ? c.manifest.items : [], who = String(c.manifest.from || '').slice(0, 60), box = h('div', { className: 'strip' });
+  for (const x of L.slice(0, 12)) { const b = c.files.get(x.thumb); if (b) { const g = h('canvas', { width: 240, height: 180 }); createImageBitmap(new Blob([b], { type: 'image/jpeg' })).then(i => { const k = Math.max(240 / i.width, 180 / i.height); g.getContext('2d').drawImage(i, (240 - i.width * k) / 2, (180 - i.height * k) / 2, i.width * k, i.height * k); }).catch(() => {}); box.append(g); } }
+  const keep = btn(L.length === 1 ? 'Keep this memory' : `Keep ${L.length} memories`, async () => { keep.disabled = true; keep.textContent = 'Adding to your universe'; const r = await E.accept(c); if (r.ids.length) { showDemo = demoAsked = false; sig = ''; rebuild(); } const got = r.ids.map(get).filter(Boolean);
+    openPanel('receive', r.ids.length ? 'Now in your universe' : 'Nothing new', [strip(got), note([r.ids.length && `${r.ids.length} added.`, r.had && `${r.had} already here.`, r.failed && `${r.failed} could not be added.`].filter(Boolean).join(' '), r.failed ? 'bad' : ''), got.length > 0 && h('div', { className: 'row' }, btn('Step inside', () => step(got, 0, 'memories passed on'), 'main'), btn('Show in the universe', () => show(got, who ? 'From ' + who : 'Passed on')))]); }, 'main');
+  openPanel('receive', who ? 'From ' + who : 'Memories for you', [box, note(`${L.length} ${L.length === 1 ? 'memory' : 'memories'}. Keep only what comes from someone you trust.`), h('ul', {}, L.slice(0, 8).map(x => h('li', { textContent: String(x.title || 'Untitled').slice(0, 80) + ', ' + String(x.date || '').slice(0, 10) }))), h('div', { className: 'row' }, keep, btn('Not now', closePanel))]);
 }
 function showSync() {
   const s = E.sync, L = real(), c = k => L.filter(m => m.kind === k).length, un = E.unread().length, u = s.usage, used = u && (u.usedBytes ?? u.bytes ?? u.totalBytes ?? u.sizeBytes), size = L.reduce((a, m) => a + (m.size || 0), 0);
   openPanel('sync', 'Sync', [note('Choose your gallery again whenever you like. Files already here are recognised and skipped, so only new memories are added. A web page cannot watch your gallery by itself.'), h('div', { className: 'row' }, btn('Choose files', pick, 'main'), s.failed.length > 0 && btn('Try failed files again', E.retry)),
     h('dl', {}, ...[['Photos', c('photo')], ['Videos', c('video')], ['Recordings', c('audio')], ['Conversation months', c('chat')], ['Documents', c('document')], ['Waiting to be added', s.queue.length], ['Added this visit', s.added], ['Already here, skipped', s.dupes], ['Not yet read by Claude', un], ['Original files', (Number.isFinite(used) ? used : size) / 1048576 < .1 ? '0 MB' : ((Number.isFinite(used) ? used : size) / 1048576).toFixed(1) + ' MB']].flatMap(([a, b]) => [h('dt', { textContent: a }), h('dd', { textContent: b })])),
     un > 0 && E.caps.sample && btn(E.isReading() ? 'Pause reading' : 'Read new memories', () => E.isReading() ? E.pauseReading() : allowAI()), s.note && note(s.note, 'bad'), s.failed.length > 0 && h('section', {}, h('h3', { textContent: 'Could not be added' }), h('ul', {}, s.failed.map(f => h('li', {}, f.name + ': ' + f.why)))),
-    h('section', {}, h('h3', { textContent: 'What you can add' }), note('Photos and videos up to 32 MB each, recordings, PDFs, text files, and WhatsApp chats exported without media as a .txt file. Word, Excel and direct Google Photos or iCloud links are not connected yet.'))]);
+    h('section', {}, h('h3', { textContent: 'What you can add' }), note('Photos up to 32 MB, videos and recordings up to 400 MB, PDFs, text files, WhatsApp chats exported without media as a .txt file, and capsules from another MemoryVerse. Recordings and videos over 32 MB stay on the device you add them from. Word, Excel and direct Google Photos or iCloud links are not connected yet.'))]);
 }
 function showPrivacy() {
   const t = h('input', { type: 'checkbox', id: 'p-ai', checked: E.prefs.ai, disabled: !E.caps.sample, onchange: () => { E.prefs.ai = t.checked; E.savePrefs(); if (t.checked) E.readAll(); else E.pauseReading(); status(); } }), d = h('input', { type: 'checkbox', id: 'p-demo', checked: showDemo, onchange: () => { showDemo = demoAsked = d.checked; setView(null); rebuild(); if (U.mode !== 'universe') U.home(); } });
   openPanel('privacy', 'Privacy', [h('label', { className: 'sw' }, t, 'Claude reads new memories as they arrive'), note('Claude then sees a small copy of the picture or the text, and writes a title, summary, place and event. Turn it off for a single memory from its own page. When you press Ask, Claude sees the written details of memories you allow, not the files.'), h('label', { className: 'sw' }, d, 'Show the sample universe'),
-    h('section', {}, h('h3', { textContent: 'What this app promises' }), h('ul', { className: 'note' }, ['Original files are stored exactly as you gave them.', 'Everything written by AI is marked as written by AI, and you can replace it.', 'Faces are never recognised. People appear only when you or a chat export names them.', 'Your list of memories is stored in your private space. Keep this page unshared: people you make editors of it could list the uploaded files.', 'Recordings stay on the device where you added them.', 'Deleting a memory also deletes its file.'].map(x => h('li', { textContent: x })))), E.sync.note && note(E.sync.note, 'bad')]);
+    h('section', {}, h('h3', { textContent: 'What this app promises' }), h('ul', { className: 'note' }, ['Original files are stored exactly as you gave them.', 'Everything written by AI is marked as written by AI, and you can replace it.', 'Faces are never recognised. People appear only when you or a chat export names them.', 'Your list of memories is stored in your private space. Keep this page unshared: people you make editors of it could list the uploaded files.', 'Recordings, and videos over 32 MB, stay on the device where you added them. Keep your gallery copy too.', 'Passing a memory on sends a copy only to the people you give the capsule to.', 'Deleting a memory also deletes its file.'].map(x => h('li', { textContent: x })))), E.sync.note && note(E.sync.note, 'bad')]);
 }
 
 /* ---------- ask ---------- */
@@ -154,19 +247,21 @@ $('ask').onsubmit = async e => {
 let deb; $('q').oninput = () => { clearTimeout(deb); deb = setTimeout(() => { const q = $('q').value.trim(), hits = E.search(q, all()); if (U.mode === 'universe') setView(hits, hits.length ? (hits.length === 1 ? '1 match' : hits.length + ' matches') : ''); }, 180); window.claude?.hot?.snapshot?.(() => ({ q: $('q').value })); };
 window.claude?.hot?.ready?.(d => { if (d?.q) $('q').value = d.q; });
 let mic = false; $('mic').onclick = () => { const d = E.caps.dictation; if (mic) d.stop(); else d.start().catch(e => { if (e?.code === 'not_granted') $('mic').hidden = true; }); };
-function wireMic() { const d = E.caps.dictation; if (!d || d === wireMic.d) return; wireMic.d = d; $('mic').hidden = false; d.onPartial(({ text }) => { $('q').value = text; }); d.onFinal(({ text }) => { $('q').value = text; d.stop(); setTimeout(() => $('ask').requestSubmit(), 200); }); d.onState(({ state }) => { mic = state === 'listening'; $('mic').textContent = mic ? 'Listening' : 'Speak'; }); }
+function wireMic() { const d = E.caps.dictation; if (!d || d === wireMic.d) return; wireMic.d = d; $('mic').hidden = false; const put = (x, text) => { x.t.value = (x.was ? x.was + ' ' : '') + text; x.t.dispatchEvent(new Event('input')); };
+  d.onPartial(({ text }) => { if (dictTo) return put(dictTo, text); $('q').value = text; }); d.onFinal(({ text }) => { if (dictTo) { put(dictTo, text); dictTo.was = dictTo.t.value; return; } $('q').value = text; d.stop(); setTimeout(() => $('ask').requestSubmit(), 200); }); d.onState(({ state }) => { if (dictTo) { dictTo.b.textContent = state === 'listening' ? 'Stop listening' : 'Speak'; if (state === 'idle') { const x = dictTo; setTimeout(() => { if (dictTo === x) dictTo = null; }, 300); } return; } mic = state === 'listening'; $('mic').textContent = mic ? 'Listening' : 'Speak'; }); }
 
 /* ---------- adding and status ---------- */
-const pick = () => $('files').click(); $('add').onclick = pick;
+const pick = () => $('files').click(); $('add').onclick = pick; $('cap').onclick = () => showCapture();
 $('files').onchange = e => { take([...e.target.files]); e.target.value = ''; };
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); take([...e.dataTransfer.files]); });
-function take(f) { if (!f.length) return; if (!started) return work('Your universe is still opening. Try again in a moment.'); E.add(f); if (showDemo) { showDemo = false; setView(null); U.home(); } if (panel !== 'sync') closePanel(); rebuild(); }
+function take(f, ctx) { const zips = f.filter(x => /\.zip$/i.test(x.name)); f = f.filter(x => !zips.includes(x)); if (zips.length && started) receive(zips[0]); if (!f.length) return; if (!started) return work('Your universe is still opening. Try again in a moment.'); E.add(f, ctx); if (showDemo) { showDemo = false; setView(null); U.home(); } if (panel !== 'sync' && panel !== 'receive' && !ctx) closePanel(); rebuild(); }
 function allowAI() { E.prefs.ai = true; E.savePrefs(); E.readAll(); status(); }
 function work(t, label, f) { $('work').hidden = !t; $('worktext').textContent = t || ''; $('work').style.paddingRight = label ? '' : '16px'; $('workbtn').hidden = !label; if (label) { $('workbtn').textContent = label; $('workbtn').onclick = f; } }
 function status() {
   if (playing) return; const s = E.sync, n = E.unread().length;
   if (s.queue.length) work(`Adding ${s.queue.length} more ${s.queue.length === 1 ? 'file' : 'files'}`); else if (E.isReading()) work(`Claude is reading ${Math.max(1, s.toRead)} ${s.toRead > 1 ? 'memories' : 'memory'}`, 'Pause', E.pauseReading);
   else if (s.failed.length && !s.seen) work(`${s.failed.length} ${s.failed.length === 1 ? 'file was' : 'files were'} not added`, 'See why', () => { s.seen = true; showSync(); status(); });
+  else if (s.fresh.length) { const ids = s.fresh.filter(get); work(`${ids.length} added. Who, where, which occasion?`, 'Add details', () => { s.fresh = []; editMany(ids); status(); }); }
   else if (n && E.caps.sample && !showDemo) work(`${n} new ${n === 1 ? 'memory' : 'memories'} to understand`, 'Let Claude read', allowAI); else work();
   if (panel === 'sync') showSync();
 }
@@ -177,5 +272,6 @@ addEventListener('keydown', e => { if (/INPUT|TEXTAREA/.test(e.target.tagName)) 
   if (e.key === 'Escape') back(); else if (k && U.mode === 'world') U.next(k); else if (k) { const ys = [...$('years').children].map(b => b.textContent), i = ys.indexOf(U.focus), n = i < 0 ? (k > 0 ? 0 : ys.length - 1) : i + k; if (ys[n]) { setView(null); U.flyTo(ys[n]); } } else if (e.key === '+' || e.key === '=') U.zoomBy(.85); else if (e.key === '-') U.zoomBy(1.18); });
 
 nav(); rebuild(); $('sub').textContent = 'Opening your universe';
+if (ls.get('mv-cap')) { ls.set('mv-cap', ''); setTimeout(() => showCapture('Camera access is set. Your words are still here.'), 400); }
 E.start(has => { if (started) return; started = true; showDemo = !has; demoAsked = false; sig = ''; rebuild(); if (U.mode === 'universe') U.home(true); const y = ls.get('mv-year'); if (has && y && [...$('years').children].some(b => b.textContent === y)) U.flyTo(y); if (E.sync.note && !has) work(E.sync.note); });
 if (!window.claude) window.mv = { U, E }; // local testing only

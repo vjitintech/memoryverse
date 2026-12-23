@@ -9,6 +9,7 @@ This repository holds Layer A, the browser universe (Phase 1, plus parts of Phas
 |---|---|---|
 | `universe.js` | Experience | Three.js scene: galaxy, planets, threads, portals, memory worlds. Knows nothing about AI or storage. |
 | `engine.js` | AI memory and sync | Import, SHA-256 duplicate check, dates and GPS, thumbnails, storage, AI reading queue, search, companion. Knows nothing about 3D. |
+| `capsule.js` | Passing on | Memory capsules: a ZIP with `memoryverse.json` and the originals, optionally locked with AES-GCM. |
 | `app.js`, `index.html` | Interface | Joins the two. |
 | `sample.js` | Sample data | Fictional universe, drawn in code and never saved. |
 
@@ -20,9 +21,17 @@ Rendering never waits for AI: a memory appears as soon as its file is read, puls
 python3 -m http.server 8000
 ```
 
-Open http://localhost:8000. Outside the Claude artifact host there is no storage, AI or voice, so
-imports last for one visit and Ask becomes a plain search. The host services are all reached through
+Open http://localhost:8000. Outside the Claude artifact host there is no AI or voice: memories are kept in
+that browser (IndexedDB) and Ask becomes a plain search. The host services are all reached through
 `claude.use(...)` in `engine.js`; that is the seam where FastAPI, PostgreSQL + pgvector and S3 go.
+
+## Details, capture and passing on
+
+- **Own words win.** Claude never guesses who a person is. People, place and occasion come from the owner's
+  words (typed or spoken) and are labelled that way. AI text never overwrites them.
+- **Capture** takes the description first, then opens the camera or recorder and attaches the words.
+- **Pass on** copies memories to any other MemoryVerse. One capsule file opens on any number of devices; everything
+  in it is validated on arrival, and duplicates are recognised by file fingerprint.
 
 ## Feature status
 
@@ -31,20 +40,22 @@ IDs refer to the MemoryVerse feature catalogue.
 | Area | Working | Partly | Not started |
 |---|---|---|---|
 | Core (001-008) | 001, 002, 004, 005 | 003 stylised worlds; 007 no VR; 008 no music | 006 |
-| Ingestion (009-022) | 009-012, 014, 017-019, 021, 022 | 013 PDF and text only; 016 by choosing files; 020 events, not albums | 015 |
+| Ingestion (009-022, plus in-app capture) | 009-012, 014, 017-019, 021, 022 | 013 PDF and text only; 016 by choosing files; 020 events, not albums | 015 |
 | Navigation (023-034) | 023, 024, 026-032, 034 | 025 events shown as threads; 033 set journeys | |
 | Realistic experience (035-044) | 037, 043 | 035, 038-042 | 036, 044 |
 | Companion (045-056) | 046, 047, 049-051, 056 | 045 no avatar; 048 not recordings; 052; 053 stop only; 054 | 055 |
 | Storytelling (057-066) | 060, 063, 065 | 057, 062, 064 | 058, 059, 061, 066 |
-| Family (067-074) | | | all |
+| Family (067-074) | | 068, 073 by passing on chosen memories | 067, 069-072, 074 |
 | Personalisation (075-085) | 082, 083 | 077; 081 captions and keyboard | 075, 076, 078-080, 084, 085 |
-| Privacy (086-096) | 086, 088, 092, 093, 095, 096 | 087 host-managed encryption | 089-091, 094 |
+| Privacy (086-096) | 086, 088, 089, 092, 093, 095, 096 | 087 host-managed encryption; 091 by capsule | 090, 094 |
 | Continuous universe (097-108) | 097, 100, 101, 103-107 | 098, 099 when files are chosen; 108 | 102 |
 
 ## Known limits
 
 - A web page cannot watch a phone's gallery. Automatic background sync needs a native app.
-- 32 MB per file. Recordings stay in the browser where they were added and are not transcribed.
+- Photos and documents up to 32 MB; videos and recordings up to 400 MB. Recordings and videos over 32 MB stay in the
+  browser where they were added. Recordings are not transcribed.
+- Capsules are carried by the person (AirDrop, Quick Share, cable, email). Direct account-to-account delivery needs a backend.
 - WebGL only; WebGPU is not used yet.
 - Frame rate is adaptive but has not been measured on real phones.
 - Semantic search uses the companion, not embeddings.
