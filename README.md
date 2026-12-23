@@ -33,6 +33,10 @@ that browser (IndexedDB) and Ask becomes a plain search. The host services are a
 - **Capture** takes the description first, then opens the camera or recorder and attaches the words.
 - **Voice** uses the best voice installed on the device. Voices that send text to the internet are labelled and never
   picked automatically. Claude writes stories and answers in the chosen language where it is available.
+- **Remove** takes a memory out of the universe and can be undone; it stays under Removed memories until put back.
+- **Delete** erases MemoryVerse's copy for good. On a computer running the plain web version in Chrome or Edge it can also
+  delete the original file, after checking its fingerprint. A web page cannot delete from a phone's gallery, so it lists
+  what to delete there; that step needs the native app.
 - **Pass on** copies memories to any other MemoryVerse. One capsule file opens on any number of devices; everything
   in it is validated on arrival, and duplicates are recognised by file fingerprint.
 

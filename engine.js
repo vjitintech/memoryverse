@@ -51,12 +51,22 @@ function save(m) { // one write at a time per memory
   const p = (writes.get(id) || Promise.resolve()).catch(() => {}).then(() => col.doc(id).set(clean)); writes.set(id, p); return p;
 }
 export async function update(id, patch) { const m = { ...memories.get(id), ...patch }; await save(m); changed('data', id); }
+/** Remove: out of the universe, but nothing is erased, so it can be put back. */
+export const setAside = (id, yes = true) => update(id, { removed: yes ? Date.now() : null });
+export const here = () => [...memories.values()].filter(m => !m.removed);
+export const aside = () => [...memories.values()].filter(m => m.removed).sort((a, b) => b.removed - a.removed);
+/** The file on this computer that a memory came from, when the browser lets the page keep hold of it. */
+export const sourceOf = id => idb('readonly', s => s.get(id + ':h')).catch(() => null);
+/** Ask inside the tap. Resolves to the handles the person allowed. */
+export async function allowSource(list) { const ok = new Map(); for (const [id, h] of list) try { if (await h.requestPermission({ mode: 'readwrite' }) === 'granted') ok.set(id, h); } catch {} return ok; }
+export async function eraseSource(id, h) { const f = await h.getFile(); if (await fileId(f) !== id) throw Error('changed'); await h.remove(); } // never deletes a file that is no longer the same one
+/** Delete: MemoryVerse's own copies, for good. */
 export async function remove(id) {
   const m = memories.get(id); if (!m) return;
   if (col) await col.doc(id).delete(); else if (sync.device) await idb('readwrite', s => s.delete(id), 'docs'); memories.delete(id); files.delete(id);
   const shared = [...memories.values()].some(x => x.asset === m.asset);
   if (assets) for (const a of [shared ? null : m.asset, m.thumb]) if (a) await assets.delete(a).catch(() => { sync.note = 'The memory is gone from your universe, but one stored file could not be erased. Try Sync later.'; });
-  idb('readwrite', s => { s.delete(id + ':t'); return s.delete(id); }).catch(() => {});
+  idb('readwrite', s => { s.delete(id + ':t'); s.delete(id + ':h'); return s.delete(id); }).catch(() => {});
   local.delete(id); changed('data'); usage();
 }
 
@@ -113,13 +123,13 @@ export function parseChat(text) {
 const LIMIT = 32 * 1024 * 1024, MOST = 400 * 1024 * 1024;
 const fileId = async f => hex(f.size <= LIMIT ? await f.arrayBuffer() : await new Blob([f.slice(0, 4e6), f.slice(f.size - 4e6), String(f.size)]).arrayBuffer()); // big videos: fingerprint of both ends
 /** ctx: what the person said about the moment before capturing or adding it */
-export function add(list, ctx) { for (const f of list) sync.queue.push({ f, ctx }); changed('sync'); pump(); }
+export function add(list, ctx, handles) { list.forEach((f, i) => sync.queue.push({ f, ctx, h: handles?.[i] })); changed('sync'); pump(); }
 let pumping = false;
 async function pump() {
   if (pumping) return; pumping = true; const fresh = [];
   while (sync.queue.length) {
-    const { f, ctx } = sync.queue[0];
-    try { const ids = await ingest(f, ctx); fresh.push(...ids); if (!ctx) sync.fresh.push(...ids); } catch (e) { sync.failed.push({ name: f.name, why: e?.message || 'Could not be read.', file: f, ctx }); }
+    const { f, ctx, h } = sync.queue[0];
+    try { const ids = await ingest(f, ctx); fresh.push(...ids); if (h && ids.length === 1 && memories.get(ids[0])?.kind !== 'chat') await idb('readwrite', s => s.put(h, ids[0] + ':h')).catch(() => {}); if (!ctx) sync.fresh.push(...ids); } catch (e) { sync.failed.push({ name: f.name, why: e?.message || 'Could not be read.', file: f, ctx }); }
     sync.queue.shift(); changed('data');
   }
   pumping = false; usage(); if (prefs.ai) readAll(); return fresh;
@@ -133,7 +143,7 @@ async function ingest(f, ctx) {
   if (!kind) throw Error(ext === 'zip' ? 'Unzip it first, then add the files inside.' : 'This file type is not supported yet. PDF or text works for documents.');
   if (f.size > (kind === 'video' || kind === 'audio' ? MOST : LIMIT)) throw Error('Too large. The limit is 400 MB for videos and recordings, 32 MB for the rest.');
   const id = await fileId(f), buf = f.size <= LIMIT ? await f.arrayBuffer() : null;
-  if (memories.has(id)) { sync.dupes++; return []; }
+  if (memories.has(id)) { if (memories.get(id).removed) { await setAside(id, false); sync.added++; return [id]; } sync.dupes++; return []; }
   const base = { kind, name: f.name, size: f.size, title: tidy(f.name), people: [], place: '', event: '', tags: [], summary: '', text: '', status: 'new', ai: true, addedAt: Date.now(), src: {} };
   let date = null, from = 'file', thumb = null, frames = [];
   if (kind === 'photo') {
@@ -177,7 +187,7 @@ export function told(m, note, fields) {
 async function chatIn(f, months, base) {
   const name = tidy(f.name).replace(/^WhatsApp Chat (with|-)?\s*/i, '') || 'Conversation', out = []; let asset;
   for (const g of months) {
-    const id = await hex(enc('chat:' + name + ':' + g.key)), old = memories.get(id); if (old && old.count >= g.count) { sync.dupes++; continue; }
+    const id = await hex(enc('chat:' + name + ':' + g.key)), old = memories.get(id); if (old && old.count >= g.count) { if (old.removed) { await setAside(id, false); out.push(id); } else sync.dupes++; continue; }
     if (assets && !asset) asset = (await assets.upload(new Blob([f], { type: 'text/plain' }))).id;
     const m = { ...base, ...(old ? { people: old.people, place: old.place, event: old.event, star: old.star, ai: old.ai } : { people: g.people }), id, kind: 'chat', title: name, date: g.date, count: g.count, text: g.text.slice(0, 6000), src: { date: 'chat', people: 'chat' }, status: 'new' }; if (asset) m.asset = asset;
     await save(m); sync.added++; out.push(id); changed('data', id);
@@ -188,7 +198,7 @@ export const titleOf = m => m.title || ({ photo: 'Photo', video: 'Video', audio:
 
 /* ---------- AI reading: only memories the owner allows, only facts it can see ---------- */
 let reading = false, stop = false;
-export const unread = () => [...memories.values()].filter(m => !m.sample && m.ai && !m._busy && (m.kind !== 'audio' || m.sort) && (m.status === 'new' || m.status === 'failed'));
+export const unread = () => here().filter(m => m.ai && !m._busy && (m.kind !== 'audio' || m.sort) && (m.status === 'new' || m.status === 'failed'));
 export function pauseReading() { stop = true; }
 export async function readAll() {
   if (reading || !caps.sample) return; reading = true; stop = false; sync.note = ''; const tried = new Set(); let next;
@@ -283,7 +293,7 @@ export async function pack(list, { from = '', details = true, code = '' } = {}) 
   const items = [], out = [], missing = []; let total = 0;
   for (const m of list) {
     let f = null; if (m.kind !== 'chat') { f = await fileOf(m).catch(() => null); if (!f) { missing.push(m); continue; } total += f.size; if (total > MOST) throw Error('That is more than 400 MB. Pass on fewer memories at a time.'); }
-    const { _busy, _unsaved, asset, thumb, device, passed, star, sort, status, addedAt, ...x } = m, i = items.length;
+    const { _busy, _unsaved, asset, thumb, device, passed, star, sort, status, addedAt, removed, ...x } = m, i = items.length;
     if (!details) for (const k of ['note', 'people', 'place', 'event', 'summary', 'tags', 'gps']) delete x[k];
     x.src = Object.fromEntries(Object.entries(x.src || {}).map(([k, v]) => [k, v === 'you' || v === 'note' ? 'passed' : v]));
     if (f) { const e = (m.name || '').split('.').pop().toLowerCase(); x.file = i + '.' + (TYPES[e] ? e : Object.keys(TYPES).find(k => TYPES[k] === (f.type || '').split(';')[0]) || 'jpg'); out.push({ name: x.file, blob: f }); }
@@ -302,7 +312,7 @@ export async function accept({ manifest, files: box }) {
     const src = {}; for (const [k, v] of Object.entries(x.src || {})) if (/^[a-z]{2,8}$/.test(k) && /^[a-z]{2,8}$/.test(v)) src[k] = v;
     const m = { id, kind: x.kind, date: x.date, name: S(x.name, 200), size: f?.size || 0, title: S(x.title, 80), summary: S(x.summary, 400), note: S(x.note, 2000), place: S(x.place, 80), event: S(x.event, 50), people: L(x.people), tags: L(x.tags), text: S(x.text, 6000), src, ai: x.ai !== false, status: x.summary || x.kind === 'audio' ? 'ready' : 'new', addedAt: Date.now(), from: who || 'Another MemoryVerse' };
     if (+x.count) m.count = +x.count; if (+x.dur) m.dur = +x.dur; if (+x.pages) m.pages = +x.pages; if (Array.isArray(x.gps) && x.gps.length === 2 && x.gps.every(Number.isFinite)) m.gps = x.gps; if (Array.isArray(x.pal) && x.pal.length === 3 && x.pal.every(c => /^#[0-9a-f]{6}$/.test(c))) m.pal = x.pal;
-    const old = memories.get(id); if (old) { const p = { src: { ...old.src } }; for (const k of ['note', 'title', 'place', 'event', 'summary']) if (!old[k] && m[k]) { p[k] = m[k]; p.src[k] = src[k] || 'passed'; } if (!old.people.length && m.people.length) { p.people = m.people; p.src.people = src.people || 'passed'; } if (Object.keys(p).length > 1) await update(id, p); r.had++; continue; }
+    const old = memories.get(id); if (old) { const p = { src: { ...old.src } }; for (const k of ['note', 'title', 'place', 'event', 'summary']) if (!old[k] && m[k]) { p[k] = m[k]; p.src[k] = src[k] || 'passed'; } if (!old.people.length && m.people.length) { p.people = m.people; p.src.people = src.people || 'passed'; } const back = !!old.removed; if (back) p.removed = null; if (Object.keys(p).length > 1) await update(id, p); if (back) r.ids.push(id); else r.had++; continue; }
     const tb = box.get(x.thumb); let small = null; if (tb) { const b = await createImageBitmap(new Blob([tb], { type: 'image/jpeg' })).catch(() => null); if (b) small = await toBlob(shrink(b, b.width, b.height, 640)); }
     await keep(m, f, small); r.ids.push(id);
   } catch { r.failed++; }
