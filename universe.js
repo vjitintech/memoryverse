@@ -476,6 +476,7 @@ export function createUniverse(canvas, labelBox, on) {
     leaveWorld() { wcards.forEach(q => { q.material.dispose(); q.removeFromParent(); }); wcards = []; labelBox.hidden = false; if (focus && byKey(focus)) { mode = 'planet'; on.mode('planet', focus); } else home(); },
     refresh(id) { const f = q => { if (q.userData.m?.id === id) { q.userData.m = on.get(id) || q.userData.m; q.material.map = cardTexture(q.userData.m, wcards.includes(q)); q.material.needsUpdate = true; } }; cards.forEach(f); wcards.forEach(f); },
     get mode() { return mode; }, get focus() { return focus; },
+    sleep(v) { if (v) run = false; else if (!run) { run = true; requestAnimationFrame(loop); } },
     pause() { run = false; }, step, // used by tests
   };
 }

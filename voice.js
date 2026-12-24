@@ -16,12 +16,12 @@ export function wake() { if (!synth || wake.done) return; wake.done = true; cons
 let run = 0, keep = null, end = null;
 export function stop() { run++; synth?.cancel(); end?.(); end = null; }
 /** Resolves true when everything was spoken, false when stopped. Rejects when this device cannot speak it. */
-export async function speak(text, chosen, rate = 1) {
-  const l = langOf(text, chosen), v = voiceFor(l); if (!v) throw { code: 'no_voice', lang: l }; stop(); const me = run;
+export async function speak(text, chosen, rate = 1, as = {}) { // as: {pitch, cast} gives game characters voices of their own
+  const l = langOf(text, chosen); let v = voiceFor(l); if (v && as.cast) { const L = voices(l).filter(x => x.localService); v = L[as.cast % L.length] || v; } if (!v) throw { code: 'no_voice', lang: l }; stop(); const me = run;
   const parts = (text.match(/[^.!?।\n]+[.!?।]*\s*/g) || [text]).flatMap(s => s.length > 180 ? s.match(/.{1,180}(\s|$)|.{1,180}/g) : [s]).filter(s => s.trim()); // long lines are cut off by some browsers
   for (const p of parts) {
     if (me !== run) return false;
-    await new Promise((ok, no) => { const u = keep = new SpeechSynthesisUtterance(p.trim()); u.voice = v; u.lang = v.lang; u.rate = rate; let began = false; const t = setTimeout(() => { if (!began) { synth.cancel(); no({ code: 'silent' }); } }, 5000), cap = setTimeout(() => { synth.cancel(); ok(); }, 12000 + p.length * 220 / rate), done = f => x => { clearTimeout(t); clearTimeout(cap); f(x); };
+    await new Promise((ok, no) => { const u = keep = new SpeechSynthesisUtterance(p.trim()); u.voice = v; u.lang = v.lang; u.rate = rate; u.pitch = as.pitch || 1; let began = false; const t = setTimeout(() => { if (!began) { synth.cancel(); no({ code: 'silent' }); } }, 5000), cap = setTimeout(() => { synth.cancel(); ok(); }, 12000 + p.length * 220 / rate), done = f => x => { clearTimeout(t); clearTimeout(cap); f(x); };
       end = done(ok); u.onstart = () => { began = true; }; u.onend = done(ok); u.onerror = e => /interrupted|canceled/.test(e.error) ? done(ok)() : done(no)({ code: e.error }); if (synth.paused) synth.resume(); synth.speak(u); });
   } return me === run;
 }

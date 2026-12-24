@@ -12,6 +12,7 @@ This repository holds Layer A, the browser universe (Phase 1, plus parts of Phas
 | `capsule.js` | Passing on | Memory capsules: a ZIP with `memoryverse.json` and the originals, optionally locked with AES-GCM. |
 | `faces.js`, `faces-*.json` | People | Compares faces on the device, only when switched on. Library and models: [@vladmandic/face-api](https://github.com/vladmandic/face-api) 1.7.15, MIT licence; the JSON files are its weights, re-encoded. |
 | `voice.js` | Voice | Speaks with the device's own voices (Web Speech API) in English and ten Indian languages. No voice service or key. |
+| `game/` | Game | The Last Rememberers. `stage.js` draws, `script.js` holds the dialogue, `game.js` holds rules, controls and joining. Loaded only when somebody plays. |
 | `app.js`, `index.html` | Interface | Joins the two. |
 | `sample.js` | Sample data | Fictional universe, drawn in code and never saved. |
 
@@ -48,6 +49,19 @@ that browser (IndexedDB) and Ask becomes a plain search. The host services are a
   what to delete there; that step needs the native app.
 - **Pass on** copies memories to any other MemoryVerse. One capsule file opens on any number of devices; everything
   in it is validated on arrival, and duplicates are recognised by file fingerprint.
+
+## The game: The Last Rememberers
+
+Press **Play**. Chapter 1 is five levels (treasure hunt, virus battle, run, Living Board battle, the Hollow), then endless generated levels with a boss every tenth.
+
+- Six original heroes. One to four players take turns on one device; a player alone gets a companion.
+- Powers come from answering questions about your own memories. With too few memories, a rune puzzle is used instead.
+- The game only reads memories. It never edits or removes one. Turn off "Use this memory in the game" on any memory to keep it out.
+- Dialogue is spoken automatically with the device's own voices, with subtitles, in English, Telugu and Hindi. Other languages are translated once by Claude where it is available.
+- Several phones can play together only inside Claude, where the page's live `room` is available. The web version needs its own server for this.
+- Each hero is about 5 MB and is downloaded the first time it is used.
+
+Credits: bodies from [MakeHuman](https://github.com/makehumancommunity/makehuman) and MPFB assets (CC0). Movements from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), created with funding from NSF EIA-0196217. The hero builder is in `tools/heroes/` and needs those two asset sets downloaded beside it.
 
 ## Feature status
 
