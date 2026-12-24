@@ -28,7 +28,7 @@ export async function createStage(canvas, tell = () => {}) {
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, .1, 900), T = { value: 0 };
   const sun = new THREE.DirectionalLight('#ffb27a', 4.2), rim = new THREE.DirectionalLight('#ff6a4a', 2.2), fill = new THREE.HemisphereLight('#8aa0c0', '#3a2a26', 1.15); sun.castShadow = true; sun.shadow.mapSize.setScalar(phone ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -5, near: 9, far: 34 }); sun.shadow.bias = -.0005; sun.shadow.normalBias = .02; const key = new THREE.DirectionalLight('#fff2e6', 1.0); scene.add(sun, sun.target, rim, fill, key, key.target);
   const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }), comp = new EffectComposer(R, rt), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .42, .65, .82); comp.addPass(new RenderPass(scene, cam)); comp.addPass(bloom); comp.addPass(new OutputPass());
-  const manager = new THREE.LoadingManager(); manager.onProgress = (u, n, t) => tell(n / t); const gltf = new GLTFLoader(manager), pic = new THREE.TextureLoader(manager);
+  const manager = new THREE.LoadingManager(); manager.onProgress = (u, n, t) => tell(n / t); const gltf = new GLTFLoader(manager), pic = new THREE.TextureLoader(manager); gltf.register(p => { p.textureLoader = new THREE.TextureLoader(p.options.manager); return { name: 'plain-pictures' }; }); // pictures as <img>: pages that may not fetch blob: still show skin and clothes
 
   /* ---------- sky and light ---------- */
   const skyU = { t: T, a: { value: new THREE.Color() }, b: { value: new THREE.Color() }, c: { value: new THREE.Color() }, sun: { value: V(.5, .32, -.8).normalize() }, sick: { value: 1 } };
