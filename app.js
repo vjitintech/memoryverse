@@ -96,23 +96,14 @@ async function play(items, about) {
 }
 function stopPlay() { if (!playing) return; const p = playing; p.on = false; playing = null; p.skip?.(); hush(); document.body.classList.remove('playing'); work(); if (U.mode === 'world') worldButtons(); }
 
-/* ---------- the game: loaded only when somebody plays ---------- */
-let gaming = false;
-async function playGame() {
-  if (gaming) return; gaming = true; if (playing) stopPlay(); closePanel(); hush(); V.wake(); if (U.mode === 'world') U.leaveWorld(); U.sleep?.(true);
-  const paintM = async (c, m) => { const u = E.thumbURL(m), g = c.getContext('2d'); if (u) { const i = await load(u), k = Math.max(c.width / i.width, c.height / i.height); g.drawImage(i, (c.width - i.width * k) / 2, (c.height - i.height * k) / 2, i.width * k, i.height * k); } else if (m.paint) m.paint(g, c.width, c.height); };
-  const host = { all, prefs: E.prefs, sample: E.caps.sample, langName: () => V.LANGS.find(x => x[0] === E.prefs.lang)?.[2] || 'English', paint: paintM, ref: m => m.sample ? m.id : m.thumb ? 'a:' + m.thumb : m.id,
-    picture: async ref => { ref = String(ref); if (/^a:[\w-]+$/.test(ref)) return h('img', { src: '/_blob/' + ref.slice(2), alt: '' }); const m = get(ref), c = h('canvas', { width: 640, height: 480 }); if (m) await paintM(c, m).catch(() => {}); return c; },
-    say: (t, rate, as) => { const l = V.langOf(t, E.prefs.lang); return claudeVoice(l) ? E.caps.tts.speak(t, { voice: ['airy', 'rounded'][as.cast % 2], rate: Math.max(.7, rate), language: l.slice(0, 2) }) : V.speak(t, E.prefs.lang, rate, as); }, hush, wake: V.wake, save: n => { E.prefs.game = Math.max(n, E.prefs.game || 1); E.savePrefs(); }, closed: () => { gaming = false; U.sleep?.(false); nav(); } };
-  try { const G = await (await import('./game/game.js')).openGame(host); if (window.mv) mv.G = G; if (!G) gaming = !!document.getElementById('game'); } catch (e) { console.error(e); document.getElementById('game')?.remove(); host.closed(); work('The game could not load. Check the connection and try again.'); }
-}
-
 /* ---------- panels ---------- */
 function openPanel(name, title, body) { if (name !== 'capture') endLive(); panel = name; $('phead').textContent = title; const keep = $('pbody').dataset.n === name ? $('pbody').scrollTop : 0; $('pbody').dataset.n = name; $('pbody').replaceChildren(...[body].flat(9).filter(Boolean)); $('panel').hidden = false; $('pbody').scrollTop = keep; nav(); }
 function closePanel() { endLive(); if (!playing) hush(); sel = null; if (dictTo) { E.caps.dictation?.stop(); dictTo = null; } document.querySelectorAll('#media video,#media audio').forEach(v => v.pause()); panel = null; $('panel').hidden = true; nav(); }
 $('pclose').onclick = closePanel;
-const TABS = [['universe', 'Universe', () => { closePanel(); setView(null); if (U.mode === 'world') U.leaveWorld(); U.home(); }], ['memories', 'Memories', () => { sel = null; showMemories(); }], ['play', 'Play', playGame], ['explore', 'Explore', showExplore], ['settings', 'Settings', showSettings]];
-function nav() { const cur = panel || (U?.mode === 'universe' ? 'universe' : ''); $('nav').replaceChildren(...TABS.map(([k, t, f]) => btn(t, f, '', { 'aria-current': cur === k }))); }
+/** Games live in our separate Dhamaal app, which is for adults and does not allow framing, so it opens outside this page. */
+const GAMES = 'https://dhamaal.playdhamaal.workers.dev/';
+const TABS = [['universe', 'Universe', () => { closePanel(); setView(null); if (U.mode === 'world') U.leaveWorld(); U.home(); }], ['memories', 'Memories', () => { sel = null; showMemories(); }], ['play'], ['explore', 'Explore', showExplore], ['settings', 'Settings', showSettings]];
+function nav() { const cur = (panel === 'sync' ? 'settings' : panel) || (U?.mode === 'universe' ? 'universe' : ''); $('nav').replaceChildren(...TABS.map(([k, t, f]) => k === 'play' ? h('a', { href: GAMES, target: '_blank', rel: 'noopener', ariaLabel: 'Play Dhamaal party games. For adults, 18 and over. Opens outside MemoryVerse.', onclick: () => { if (playing) stopPlay(); hush(); } }, 'Play', h('small', { textContent: '18+' })) : btn(t, f, '', { 'aria-current': cur === k }))); }
 let sel = null; // ids chosen in Memories, or null when not choosing
 function grid(items, n = 60, choose) {
   const box = h('div', { className: 'grid' }); let at = 0; const more = btn('Show more', add);
@@ -152,7 +143,7 @@ async function openMemory(id) {
     !s && !m.people.length && !m.note && note(E.prefs.faces ? 'Nobody is named here yet. Tap a face to name it, or tell it in your own words.' : 'Nobody is named here yet. Tell it in your own words, or switch on face matching in Settings.'),
     h('div', { className: 'row' }, !s && btn('Edit details', () => editMemory(id), 'main'), !s && btn('Pass on', () => passOn([m])), star, listen(spoken, m.voice ? 'Play my voice' : 'Listen', m), btn('Fly there', () => { closePanel(); if (U.mode === 'world') U.leaveWorld(); U.flyTo(m.date.slice(0, 4)); }), !s && btn('Remove', () => takeOut([m])), !s && btn('Delete', () => deleteThem([m]), 'quiet danger')),
     pages.length > 0 && h('section', {}, h('h3', { textContent: 'Its photos' }), h('div', { className: 'row', style: 'margin-bottom:10px' }, btn('Step inside', () => step(pages, 0, E.titleOf(m)), 'main'), btn('Play the story', () => play(pages, E.titleOf(m)))), ...grid(pages, 12)), pdf && !pages.length && m.pages > 1 && !s && unfoldBtn(m),
-    m.text && h('div', { className: 'text', textContent: m.text }), s ? note('This is a sample memory. Yours can be edited and passed on.') : h('label', { className: 'sw' }, ai, 'Claude may read this memory'), !s && h('label', { className: 'sw' }, h('input', { type: 'checkbox', id: 'f-game', checked: m.game !== false, onchange: e => E.update(id, { game: e.target.checked }).catch(() => {}) }), 'Use this memory in the game'), near.length > 0 && h('section', {}, h('h3', { textContent: 'Connected memories' }), ...grid(near))]);
+    m.text && h('div', { className: 'text', textContent: m.text }), s ? note('This is a sample memory. Yours can be edited and passed on.') : h('label', { className: 'sw' }, ai, 'Claude may read this memory'), near.length > 0 && h('section', {}, h('h3', { textContent: 'Connected memories' }), ...grid(near))]);
   if (U.mode === 'planet' && U.focus === m.date.slice(0, 4)) U.face(id); else if (U.mode === 'world') { const i = worldItems.findIndex(x => x.id === id); if (i >= 0) U.lookAtItem(i); }
   if (pdf) return pdfView(m, box);
   const u = await E.original(m); if (panel !== 'memory' || !box.isConnected) return; if (!u) { if (m.kind === 'audio' && !s || m.device) box.replaceWith(note('The original is stored on the device where you added it.')); else if (!m.paint) box.remove(); return; }
