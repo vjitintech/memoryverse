@@ -39,6 +39,8 @@ const rows = [
   ['2023-06-12', 'document', 'Ticket and a pressed leaf', 0, 'Coonoor', ['Meera'], 'Hill trip', 'The train ticket Meera kept, with a tea leaf taped to it.', 0, 'Mettupalayam to Coonoor. Second class. Two adults, one child, one grandfather.'],
   ['2023-12-09', 'photo', 'Third birthday', 'cake', 'Home', F, 'Birthday', 'Meera blew out the candles twice.'],
   ['2024-02-10', 'photo', 'Five years on', 'wedding', 'Mysuru', F, 'Anniversary', 'Back at the same arch on the fifth anniversary.', 1],
+  ['2023-08-19', 'photo', 'Lights outside the ward', 'city', 'Hyderabad', ['Asha', 'Ravi'], 'Grandpa’s illness', 'The view during eleven nights of waiting. He came home on the twelfth day.', 0, 0, 0, 1],
+  ['2024-05-18', 'photo', 'Closing the old door', 'home', 'Home', ['Asha', 'Ravi'], 'Leaving the old house', 'The living room on the last evening before the keys were handed back.', 0, 0, 0, 1],
   ['2024-07-07', 'photo', 'Rain day at home', 'home', 'Home', ['Asha', 'Meera'], '', 'A fort built behind the green sofa.'],
   ['2024-11-01', 'photo', 'Lamps and rockets', 'lamps', 'Home', F, 'Diwali', 'Grandpa counting down for each rocket.'],
   ['2024-12-09', 'photo', 'Fourth birthday', 'cake', 'Home', F, 'Birthday', 'Meera chose the teal candles herself.'],
@@ -53,8 +55,8 @@ const rows = [
 ];
 export function samples(palette) {
   const cache = {};
-  return rows.map(([date, kind, title, scene, place, people, event, summary, star, text, alt], i) => {
-    const m = { id: 's' + i, sample: true, date, kind, title, place, people, event, summary, star: !!star, text: text || '', tags: [], src: { date: 'sample' }, ai: true, status: 'ready' };
+  return rows.map(([date, kind, title, scene, place, people, event, summary, star, text, alt, hard], i) => {
+    const m = { id: 's' + i, sample: true, date, kind, title, place, people, event, summary, star: !!star, hard: !!hard, text: text || '', tags: [], src: { date: 'sample' }, ai: true, status: 'ready' };
     if (scene) {
       m.paint = (g, W, H) => { g.save(); S[scene](g, W, H, R(i * 97 + 13), alt); g.restore(); };
       const k = scene + (alt || ''); if (!cache[k]) { const c = document.createElement('canvas'); c.width = 120; c.height = 90; m.paint(c.getContext('2d'), 120, 90); cache[k] = palette(c); } m.pal = cache[k];

@@ -1,6 +1,7 @@
 // Experience engine: draws the universe, planets and memory worlds. It knows nothing about AI or storage.
 import * as THREE from 'three';
 import { NOISE, createAssets, createFilm, createFlight, createSun, planetMaterial, ringMaterial, ribbon, cloud, lamps } from './space.js';
+import { PLACES, createNature, createJourney } from './nature.js';
 
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -11,9 +12,9 @@ export function createUniverse(canvas, labelBox, on) {
   renderer.setPixelRatio(dpr);
   const scene = new THREE.Scene(), world = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(50, 1, .1, 3000);
-  const wcam = new THREE.PerspectiveCamera(62, 1, .05, 400);
+  const wcam = new THREE.PerspectiveCamera(62, 1, .3, 8000);
   const clock = { t: 0 };
-  const uT = { value: 0 }, assets = createAssets(renderer), film = createFilm(renderer);
+  const uT = { value: 0 }, assets = createAssets(renderer), film = createFilm(renderer), nature = createNature(assets, renderer, uT);
 
   /* ---------- soft sprite ---------- */
   const glowTex = (() => {
@@ -71,8 +72,8 @@ export function createUniverse(canvas, labelBox, on) {
   const planets = [];           // {year,pos,R,group,mesh,label,items,stars}
   let links = null, extent = 40;
 
-  function planetMesh(R, cols, seed, pos, k) {
-    const P = planetMaterial(assets, uT, cols, k, seed, pos.clone().negate()), m = new THREE.Mesh(planetGeo, P.mat); m.scale.setScalar(R);
+  function planetMesh(R, cols, seed, pos, k, hard) {
+    const P = planetMaterial(assets, uT, cols, k, seed, pos.clone().negate(), hard), m = new THREE.Mesh(planetGeo, P.mat); m.scale.setScalar(R);
     const air = new THREE.Mesh(planetGeo, P.air); air.scale.setScalar(P.type === 2 ? 1.05 : 1.16); m.add(air); return m;
   }
 
@@ -90,7 +91,7 @@ export function createUniverse(canvas, labelBox, on) {
       if (p) { disposeTree(p.group); p.label.remove(); old.delete(y.key); }
       const pos = spiral(k), group = new THREE.Group(); group.position.copy(pos);
       const seed = (parseInt(y.key) || 7) * .731 % 17;
-      const mesh = planetMesh(R, y.colors, seed, pos, k); group.add(mesh);
+      const mesh = planetMesh(R, y.colors, seed, pos, k, y.hard); group.add(mesh);
       group.rotation.z = ((seed * 7) % 1 - .5) * .7;
       if (y.items.length >= 5) {
         const ring = new THREE.Mesh(new THREE.RingGeometry(R * 1.42, R * 2.25, 160, 1), ringMaterial(R * 1.42, R * 2.25, R, y.colors, mesh.material.uniforms.dim, mesh.material.uniforms.L.value));
@@ -180,7 +181,7 @@ export function createUniverse(canvas, labelBox, on) {
 
   /* ---------- memory worlds ---------- */
   const worldU = { t: uT, env: { value: 0 }, open: { value: 0 }, veil: { value: 0 }, mood: { value: new THREE.Color('#d8623f') } };
-  world.add(new THREE.Mesh(new THREE.SphereGeometry(200, 48, 32), new THREE.ShaderMaterial({
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(200, 48, 32), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, uniforms: worldU,
     vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `uniform float t,env,veil;uniform vec3 mood;varying vec3 d;${NOISE}
@@ -205,7 +206,8 @@ export function createUniverse(canvas, labelBox, on) {
       gl_FragColor=vec4(c*(1.-veil),1.);
       #include <colorspace_fragment>
      }`
-  })));
+  }));
+  world.add(shell);
   const motes = points(500, () => ({ p: [(Math.random() - .5) * 30, Math.random() * 9 - 2, (Math.random() - .5) * 30], s: .05 + Math.random() * .09, c: [1, .78, .58] }), true);
   world.add(motes);
   let wItems = [], yaw = 0, pitch = 0, yawG = 0, pitchG = 0, zoom = 62, zoomG = 62, wIndex = 0;
@@ -226,9 +228,16 @@ export function createUniverse(canvas, labelBox, on) {
     envG = null; setEnv(env); mode = 'world'; yaw = yawG = 0; pitch = pitchG = .1; zoom = 90; zoomG = camera.aspect < 1 ? 68 : 58; worldU.open.value = 0;
     lookAtItem(start, true); labelBox.hidden = true; on.mode('world');
   }
+  /* a landscape around the memories. It is fetched when first chosen; until then the person stays where they are. */
+  let place = null, placeName = '', placeAsk = 0;
+  function dropPlace() { placeAsk++; placeName = ''; if (place) { place.end(); place = null; } shell.visible = true; wcards.forEach(q => { if (q.userData.ghost) q.visible = true; }); }
+  async function setPlace(e) {
+    if (placeName === e) return; placeName = e; const ask = ++placeAsk; on.place?.(true); const w = await nature.load(e); if (ask !== placeAsk || mode !== 'world') { w?.end(); return; } on.place?.(false); if (!w) return setEnv('ocean');
+    if (place) place.end(); place = w; w.stand(); world.add(w.root); film.u.wc.value.set(.9, .95, 1); film.u.warm.value = still ? 0 : 1; shell.visible = motes.visible = false; wcards.forEach(q => { if (q.userData.ghost) q.visible = false; });
+  }
   let envG = null; const moodG = new THREE.Color('#d8623f');
   /** Changes the world around the memories; mid-visit it dims, changes and returns. */
-  function setEnv(e, color) { const n = { ocean: 0, aurora: 1, nebula: 2 }[e] ?? 0; if (color) moodG.set(color); if (envG === null || still) { worldU.env.value = n; motes.visible = n !== 1; worldU.mood.value.copy(moodG); } envG = n; }
+  function setEnv(e, color) { if (PLACES[e]) { if (envG === null) { envG = 0; worldU.env.value = 0; } return setPlace(e); } dropPlace(); const n = { ocean: 0, aurora: 1, nebula: 2 }[e] ?? 0; if (color) moodG.set(color); if (envG === null || still) { worldU.env.value = n; motes.visible = n !== 1; worldU.mood.value.copy(moodG); } envG = n; }
   function lookAtItem(i, now) {
     const q = wcards.find(q => q.userData.i === i); if (!q) return; wIndex = i;
     let d = q.userData.a - yawG; d = Math.atan2(Math.sin(d), Math.cos(d)); yawG += d; pitchG = Math.atan2(q.userData.h, 5.2) * .8;
@@ -304,7 +313,7 @@ export function createUniverse(canvas, labelBox, on) {
   let gulp = null;
   /** Resolves when the hole has swallowed the memories and closed again. */
   function swallow(items) {
-    if (still || !items.length || gulp) return Promise.resolve(); const n = {}; items.forEach(m => { const y = m.date.slice(0, 4); n[y] = (n[y] || 0) + 1; }); const key = Object.keys(n).sort((a, b) => n[b] - n[a])[0], p = byKey(key); if (!p) return Promise.resolve();
+    if (still || !items.length || gulp) return Promise.resolve(); const n = {}, of = new Map(planets.flatMap(p => p.items.map(m => [m.id, p.key]))); items.forEach(m => { const y = of.get(m.id); if (y) n[y] = (n[y] || 0) + 1; }); const key = Object.keys(n).sort((a, b) => n[b] - n[a])[0], p = byKey(key); if (!p) return Promise.resolve();
     const go = mode !== 'planet' || focus !== key; if (go) flyTo(key); const ids = new Set(items.map(m => m.id));
     return new Promise(done => { gulp = { t: go ? -1.5 : -.35, p, ids, done, food: null }; });
   }
@@ -353,7 +362,7 @@ export function createUniverse(canvas, labelBox, on) {
 
   /* ---------- frame ---------- */
   function resize() {
-    const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight; renderer.setSize(w, h, false); film.size(Math.round(w * dpr), Math.round(h * dpr)); if (flight) { flight.size(w * dpr, h * dpr); flight.cam.updateProjectionMatrix(); }
+    const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight; renderer.setSize(w, h, false); film.size(Math.round(w * dpr), Math.round(h * dpr)); nature.size(h * dpr); if (flight) { flight.size(w * dpr, h * dpr); flight.cam.updateProjectionMatrix(); }
     camera.aspect = wcam.aspect = w / h; const lift = Math.round(h * (w < h ? .09 : .1)); camera.setViewOffset(w, h, 0, lift, w, h); wcam.setViewOffset(w, h, 0, Math.round(h * .03), w, h);
     const k = h * dpr * .9;[far, dust, motes, ...planets.map(p => p.stars)].forEach(o => { if (o) o.material.uniforms.k.value = k; });
     if (mode === 'universe') { goal.r = camera.aspect < 1 ? fit(extent * .92) : fit(extent * .9); goal.ph = camera.aspect < 1 ? .72 : 1.02; }
@@ -365,7 +374,7 @@ export function createUniverse(canvas, labelBox, on) {
       const e = still ? 1 : 1 - Math.exp(-dt * 3.2); yaw += (yawG - yaw) * e; pitch += (pitchG - pitch) * e; zoom += (zoomG - zoom) * e; worldU.open.value = Math.min(1, worldU.open.value + dt);
       wcam.fov = zoom; wcam.updateProjectionMatrix(); wcam.position.set(0, .35, 0); wcam.rotation.set(pitch, -yaw, 0, 'YXZ');
       if (!still) wcards.forEach(q => { if (!q.userData.ghost) q.position.y = q.userData.y + Math.sin(clock.t * .7 + q.userData.i * 1.7) * .05; });
-      motes.rotation.y = clock.t * .01; worldU.mood.value.lerp(moodG, Math.min(1, dt * 1.5)); { const go = envG !== null && envG !== worldU.env.value, v = worldU.veil; v.value = Math.max(0, Math.min(1, v.value + (go ? dt : -dt) * 2.6)); if (go && v.value >= 1) { worldU.env.value = envG; motes.visible = envG !== 1; } } renderer.render(world, wcam); return;
+      motes.rotation.y = clock.t * .01; worldU.mood.value.lerp(moodG, Math.min(1, dt * 1.5)); { const go = envG !== null && envG !== worldU.env.value, v = worldU.veil; v.value = Math.max(0, Math.min(1, v.value + (go ? dt : -dt) * 2.6)); if (go && v.value >= 1) { worldU.env.value = envG; motes.visible = envG !== 1; } } if (place) { wcam.updateMatrixWorld(); place.step(still ? 0 : dt, wcam); film.render(world, wcam, clock.t); } else renderer.render(world, wcam); return;
     }
     if (!still && idle > 2) goal.th += dt * (mode === 'universe' ? .018 : .05);
     const dist = cam.t.distanceTo(goal.t), e = still ? 1 : 1 - Math.exp(-dt * (mode === 'planet' ? 2.1 : 1.7));
@@ -393,14 +402,15 @@ export function createUniverse(canvas, labelBox, on) {
   }
   /* ---------- the opening flight ---------- */
   let flight = null, fs = 0, landed = null, hold = 0;
+  let washT = 0;
   function fly(dt) {
     if (!flight.go) { film.u.warm.value = 0; hold += dt; film.render(blank, camera, clock.t); if (hold > 14) land(); return; }
-    fs += dt; film.u.warm.value = flight.at(fs, dt); film.render(flight.scene, flight.cam, clock.t); if (fs >= flight.DUR) land();
+    fs += dt; const f = flight.at(fs, dt); let done = false; if (typeof f === 'number') film.u.warm.value = f; else { film.u.warm.value = f.wash; film.u.wc.value.set(...f.tint); done = f.end; } film.render(flight.scene, flight.cam, clock.t); if (done || fs >= flight.DUR) land();
   }
   function land(skip) { if (!flight) return; const f = flight; flight = null; if (skip) film.u.warm.value = Math.max(film.u.warm.value, .35); labelBox.hidden = false; resize(); home(true); f.end(); landed?.(); landed = null; }
   /** Plays the opening flight. Resolves when the person has arrived, or skipped it. */
-  function open(tell) {
-    if (still || flight) return Promise.resolve(); flight = createFlight(assets, renderer, uT); fs = hold = 0; labelBox.hidden = true; resize(); const f = flight;
+  function open(tell, which) {
+    if (still || flight) return Promise.resolve(); film.u.wc.value.set(4, 2.9, 1.9); flight = which && which !== 'galaxy' ? createJourney(nature, which) : createFlight(assets, renderer, uT); fs = hold = 0; labelBox.hidden = true; resize(); const f = flight;
     f.ready().then(ok => { if (flight === f) { if (ok.every(Boolean)) { f.go = true; tell?.(); } else land(); } }); return new Promise(r => { landed = r; });
   }
   const blank = new THREE.Scene(); blank.background = new THREE.Color('#010205');
@@ -417,7 +427,7 @@ export function createUniverse(canvas, labelBox, on) {
     /** Turns the planet until this memory faces the person. */
     face(id) { const q = cards.find(q => q.userData.m.id === id); if (!q) return; const b = q.userData.base, a = Math.atan2(b.x, b.z); goal.th = cam.th + Math.atan2(Math.sin(a - cam.th), Math.cos(a - cam.th)); idle = 0; front = id; }, highlight, enterWorld, setEnv, lookAtItem, zoomBy,
     turn: d => { goal.th += d; }, next: d => lookAtItem((wIndex + d + wItems.length) % wItems.length),
-    leaveWorld() { wcards.forEach(q => { q.material.dispose(); q.removeFromParent(); }); wcards = []; labelBox.hidden = false; if (focus && byKey(focus)) { mode = 'planet'; on.mode('planet', focus); } else home(); },
+    leaveWorld() { dropPlace(); film.u.wc.value.set(4, 2.9, 1.9); film.u.warm.value = 0; wcards.forEach(q => { q.material.dispose(); q.removeFromParent(); }); wcards = []; labelBox.hidden = false; if (focus && byKey(focus)) { mode = 'planet'; on.mode('planet', focus); } else home(); },
     refresh(id) { const f = q => { if (q.userData.m?.id === id) { q.userData.m = on.get(id) || q.userData.m; q.material.map = cardTexture(q.userData.m, wcards.includes(q)); q.material.needsUpdate = true; } }; cards.forEach(f); wcards.forEach(f); },
     get mode() { return mode; }, get focus() { return focus; },
     seek(s) { fs = s; }, scene, live_: live, pause() { run = false; }, step, // used by tests

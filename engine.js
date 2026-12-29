@@ -2,11 +2,13 @@
 import { seal, open } from './capsule.js';
 import { LANGS } from './voice.js';
 import * as F from './faces.js';
+import { claudeCloud, ownCloud } from './cloud.js';
 export const memories = new Map();
-export const sync = { queue: [], added: 0, dupes: 0, failed: [], reading: 0, toRead: 0, fresh: [], faces: 0, faceLoad: 0, note: '', cloud: false, usage: null };
-export const prefs = { ai: false, env: 'ocean', me: '', names: '', lang: 'en-IN', rate: .92, world: 'auto', sky: true, faces: null };
+export const sync = { queue: [], added: 0, dupes: 0, failed: [], reading: 0, toRead: 0, fresh: [], faces: 0, faceLoad: 0, note: '', cloud: false, usage: null, busy: null };
+export const prefs = { ai: false, env: 'ocean', me: '', names: '', lang: 'en-IN', rate: .92, world: 'auto', sky: true, faces: null, auto: {} };
 export const caps = { sample: null, tts: null, dictation: null, downloads: null, images: false };
-let db, assets, uid, col, changed = () => {}, prefRef;
+let db, uid, store = null, changed = () => {}, prefRef;
+const inCloud = new Set(), onDevice = new Set(); // ids with a cloud copy, ids with a copy in this browser
 const local = new Map(), files = new Map(); // id -> object URL / File for this visit
 export const onChange = f => { changed = f; };
 const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
@@ -21,35 +23,43 @@ export async function start(ready) {
   use('downloads').then(t => { caps.downloads = t; changed('caps'); });
   const [d, a, u] = await Promise.all([use('db'), use('assets'), use('user')]);
   try { uid = u && await u.id(); } catch {}
-  if (!d || !a || !uid) return startOnDevice(ready);
-  db = d; assets = a; sync.cloud = true; col = db.collection('data/users/' + uid); prefRef = db.doc('data/users/' + uid + '/lists/prefs/main');
-  prefRef.get().then(s => { if (s.exists) { Object.assign(prefs, s.data()); changed('prefs'); } }).catch(() => {});
-  let first = true; const timer = setTimeout(() => { if (first) { sync.note = 'Your saved universe is taking a while to load.'; ready(false); } }, 10000);
-  col.onSnapshot(s => {
+  await deviceDocs(); const own = readOwn();
+  if (d && a && uid) { db = d; prefRef = db.doc('data/users/' + uid + '/lists/prefs/main'); store = claudeCloud(d, a, uid); }
+  else { try { Object.assign(prefs, JSON.parse(localStorage.getItem('mv-prefs') || '{}')); } catch {} if (own) try { store = ownCloud(own); } catch {} }
+  if (!store) return ready(memories.size > 0); prefRef?.get().then(s => { if (s.exists) { Object.assign(prefs, s.data()); changed('prefs'); } }).catch(() => {}); connect(ready);
+}
+function connect(ready) {
+  sync.cloud = store.id; sync.cloudName = store.name; let first = true; const go = () => { if (first) { first = false; ready?.(memories.size > 0); } }, timer = setTimeout(() => { if (first) { sync.note = 'Your cloud is taking a while to answer.'; go(); } }, 10000);
+  store.docs((docs, full) => {
     clearTimeout(timer); const seen = new Set();
-    s.docs.forEach(x => { const m = { ...x.data(), id: x.id }; seen.add(x.id); const o = memories.get(x.id); if (!o || !o._busy) memories.set(x.id, { ...m, _busy: o?._busy }); });
-    if (!s.metadata?.fromCache) for (const [id, m] of memories) if (!seen.has(id) && !m._busy && !m._unsaved) memories.delete(id);
-    if (first) { first = false; sync.note = ''; ready(memories.size > 0); } changed('data');
-  }, () => { clearTimeout(timer); sync.note = 'Lost the connection to your saved universe. Reopen the page to reconnect.'; if (first) { first = false; ready(false); } changed('sync'); });
+    for (const x of docs) { seen.add(x.id); inCloud.add(x.id); const o = memories.get(x.id); if (o?._busy) continue; if (o && onDevice.has(x.id) && (o.rev || 0) > (x.rev || 0)) store.setDoc(x.id, clean(o)).catch(() => {}); else { memories.set(x.id, x); if (o && onDevice.has(x.id) && !same(o.said, x.said)) idb('readwrite', s => s.delete(x.id + ':v')).catch(() => {}); if (o && onDevice.has(x.id)) idb('readwrite', s => s.put(x, x.id), 'docs').catch(() => {}); } }
+    if (full) for (const id of [...inCloud]) if (!seen.has(id) && !memories.get(id)?._busy) { inCloud.delete(id); if (!onDevice.has(id)) memories.delete(id); }
+    if (first) sync.note = ''; go(); changed('data');
+  }, e => { clearTimeout(timer); sync.note = store.live ? 'Lost the connection to your cloud. Reopen the page to reconnect.' : e?.message || 'Your storage did not answer.'; go(); changed('sync'); });
   usage();
 }
-/* No private cloud here (the plain web app, or a view without storage): keep everything in this browser instead. */
-async function startOnDevice(ready) {
+/* Everything a person adds is kept in this browser first. Only what they choose is copied to the cloud. */
+async function deviceDocs() {
   try {
     const docs = await idb('readonly', s => s.getAll(), 'docs'); sync.device = true;
-    for (const m of docs) { memories.set(m.id, m); const t = await idb('readonly', s => s.get(m.id + ':t')).catch(() => null); if (t) thumbs.set(m.id, URL.createObjectURL(t)); }
-    try { Object.assign(prefs, JSON.parse(localStorage.getItem('mv-prefs') || '{}')); } catch {} navigator.storage?.persist?.().catch(() => {});
-  } catch { sync.note = 'This browser does not allow storage here, so new memories last only for this visit.'; }
-  ready(memories.size > 0);
+    for (const m of docs) { memories.set(m.id, m); onDevice.add(m.id); const t = await idb('readonly', s => s.get(m.id + ':t')).catch(() => null); if (t) thumbs.set(m.id, URL.createObjectURL(t)); }
+    navigator.storage?.persist?.().catch(() => {});
+  } catch { sync.device = false; }
 }
-async function usage() { if (!assets) return; try { sync.usage = (await assets.list()).usage; changed('sync'); } catch {} }
-export function savePrefs() { if (prefRef) prefRef.set({ ...prefs }).catch(() => {}); else if (sync.device) try { localStorage.setItem('mv-prefs', JSON.stringify(prefs)); } catch {} }
+const readOwn = () => { try { return JSON.parse(localStorage.getItem('mv-own') || 'null'); } catch { return null; } };
+/** Connects storage that the person pays for or runs themselves. The key stays in this browser. */
+export async function connectOwn(c) { const p = ownCloud(c); await p.test(); localStorage.setItem('mv-own', JSON.stringify(c)); store = p; inCloud.clear(); await new Promise(r => connect(r)); changed('data'); }
+export function leaveOwn() { localStorage.removeItem('mv-own'); store = null; sync.cloud = false; for (const id of inCloud) if (!onDevice.has(id)) memories.delete(id); inCloud.clear(); changed('data'); }
+export const canOwn = () => !window.claude;
+export const syncNow = () => store && !store.live ? new Promise(r => connect(r)) : usage();
+async function usage() { if (!store) return; try { sync.usage = await store.usage(); changed('sync'); } catch {} }
+export function savePrefs() { if (prefRef) prefRef.set({ ...prefs }).catch(() => {}); else try { localStorage.setItem('mv-prefs', JSON.stringify(prefs)); } catch {} }
 
 const writes = new Map();
-function save(m) { // one write at a time per memory
-  memories.set(m.id, m); const { _busy, _unsaved, id, ...doc } = m, clean = JSON.parse(JSON.stringify(doc));
-  if (!col) return sync.device ? idb('readwrite', s => s.put({ ...clean, id }, id), 'docs') : Promise.resolve();
-  const p = (writes.get(id) || Promise.resolve()).catch(() => {}).then(() => col.doc(id).set(clean)); writes.set(id, p); return p;
+const clean = m => { const { _busy, _unsaved, ...doc } = m; return JSON.parse(JSON.stringify(doc)); };
+function save(m) { // one write at a time per memory, to each place that holds it
+  m.rev = Date.now(); memories.set(m.id, m); const id = m.id, doc = clean(m), up = store && inCloud.has(id);
+  const p = (writes.get(id) || Promise.resolve()).catch(() => {}).then(async () => { if (sync.device && (onDevice.has(id) || !up)) { await idb('readwrite', s => s.put(doc, id), 'docs'); onDevice.add(id); } if (up) await store.setDoc(id, doc); }); writes.set(id, p); return p;
 }
 export async function update(id, patch) { const m = { ...memories.get(id), ...patch }; await save(m); changed('data', id); }
 /** Remove: out of the universe, but nothing is erased, so it can be put back. */
@@ -64,29 +74,62 @@ export async function eraseSource(id, h) { const f = await h.getFile(); if (awai
 /** Delete: MemoryVerse's own copies, for good. */
 export async function remove(id) {
   const m = memories.get(id); if (!m) return;
-  if (col) await col.doc(id).delete(); else if (sync.device) await idb('readwrite', s => s.delete(id), 'docs'); memories.delete(id); files.delete(id);
-  const shared = [...memories.values()].some(x => x.asset === m.asset);
-  if (assets) for (const a of [shared ? null : m.asset, m.thumb]) if (a) await assets.delete(a).catch(() => { sync.note = 'The memory is gone from your universe, but one stored file could not be erased. Try Sync later.'; });
+  if (inCloud.has(id)) { await store.delDoc(id); await wipe(m); inCloud.delete(id); } if (sync.device) await idb('readwrite', s => s.delete(id), 'docs').catch(() => {}); onDevice.delete(id); memories.delete(id); files.delete(id);
   idb('readwrite', s => { s.delete(id + ':t'); s.delete(id + ':h'); s.delete(id + ':v'); return s.delete(id); }).catch(() => {});
   local.delete(id); changed('data'); usage();
 }
+const refs = m => [m.file || (m.asset && { a: m.asset }), m.small || (m.thumb && { a: m.thumb }), m.said].filter(Boolean), same = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+async function wipe(m) { const others = [...memories.values()].filter(x => x.id !== m.id).flatMap(refs); for (const r of refs(m)) if (!others.some(o => same(o, r))) await store.del(r).catch(() => { sync.note = 'One stored file could not be erased from the cloud. Try again later.'; }); }
 
-/* Originals the cloud cannot take (recordings, files over 32 MB) stay on this device */
+/* ---------- the cloud: only what a person chooses ---------- */
+const fileRef = m => m.file || (m.asset ? { a: m.asset } : null), hasFile = m => m.kind === 'chat' ? !!m.whole : !!m.size;
+/** 'device': only here. 'cloud': only in the cloud. 'both': safe in the cloud and also here. 'part': the details are in the cloud but the original is not. */
+export function stateOf(m) { const up = inCloud.has(m.id); if (!up) return 'device'; if (hasFile(m) && !fileRef(m)) return 'part'; return onDevice.has(m.id) ? 'both' : 'cloud'; }
+export const isUp = m => /both|cloud/.test(stateOf(m));
+export const waiting = () => here().filter(m => !m._busy && /device|part/.test(stateOf(m)));
+export const total = L => L.reduce((a, m) => a + (hasFile(m) ? m.size : 0), 0);
+const wants = m => !!prefs.auto?.[m.kind];
+async function each(list, name, f) {
+  if (sync.busy) throw Error('The cloud is still busy with the last request.'); const r = { ok: 0, failed: [] }; sync.busy = { name, done: 0, of: list.length, part: 0 }; changed('sync');
+  try { for (const m of list) { try { await f(memories.get(m.id) || m, k => { sync.busy.part = k; changed('sync'); }); r.ok++; } catch (e) { r.failed.push({ id: m.id, name: titleOf(m), why: e?.message || 'It did not work.' }); } sync.busy.done++; sync.busy.part = 0; changed('sync'); } } finally { sync.busy = null; changed('data'); usage(); } return r;
+}
+/** Copies the chosen memories, with their originals and the owner's voice, to the cloud. The copy on this device stays. */
+export const backUp = list => { if (!store) throw Error('No cloud is connected yet.'); return each(list.filter(m => /device|part/.test(stateOf(m))), 'Backing up', async (m, tell) => {
+  const p = {}, made = []; try {
+    if (hasFile(m) && !fileRef(m)) { const f = await fileOf(m); if (!f) throw Error('The original is on another device.'); p.file = await store.put(f, m.id, tell); made.push(p.file); }
+    if (!m.small && !m.thumb) { const t = await idb('readonly', s => s.get(m.id + ':t')).catch(() => null); if (t) { p.small = await store.put(t, m.id + '-small'); made.push(p.small); } }
+    if (m.voice && !m.said) { const v = await idb('readonly', s => s.get(m.id + ':v')).catch(() => null); if (v) { p.said = await store.put(v, m.id + '-voice'); made.push(p.said); } }
+    const was = inCloud.has(m.id); inCloud.add(m.id); try { await save({ ...memories.get(m.id), ...p }); } catch (e) { if (!was) inCloud.delete(m.id); throw e; }
+  } catch (e) { for (const x of made) await store.del(x).catch(() => {}); throw e; } }); };
+/** Brings the chosen memories back to this device, so they open without a connection. */
+export const restore = list => each(list.filter(m => inCloud.has(m.id)), 'Restoring', async m => {
+  if (!sync.device) throw Error('This browser does not allow storage here.'); const f = fileRef(m) && await store.get(fileRef(m)), t = (m.small || m.thumb) && await store.get(m.small || { a: m.thumb }).catch(() => null), v = m.said && await store.get(m.said).catch(() => null);
+  await idb('readwrite', s => { if (f) s.put(f, m.id); if (t) s.put(t, m.id + ':t'); return v ? s.put(v, m.id + ':v') : undefined; }).catch(() => { throw Error('This device has no room for it.'); }); await idb('readwrite', s => s.put(clean(m), m.id), 'docs'); onDevice.add(m.id); });
+/** Removes the copy on this device, only after the cloud copy has been read back and found whole. */
+export const freeUp = list => each(list.filter(m => stateOf(m) === 'both'), 'Checking and freeing', async m => {
+  if (fileRef(m)) { const b = await store.get(fileRef(m)); if (b.size !== m.size) throw Error('The cloud copy is not complete, so the copy here was kept.'); } if (m.voice && !m.said) throw Error('Your recorded voice is not in the cloud yet, so the copy here was kept.');
+  await idb('readwrite', s => { s.delete(m.id + ':v'); return s.delete(m.id); }); await idb('readwrite', s => s.delete(m.id), 'docs'); onDevice.delete(m.id); files.delete(m.id); local.delete(m.id); });
+/** Takes memories out of the cloud. Anything that is only there is brought back to this device first. */
+export const leaveCloud = async list => { const only = list.filter(m => stateOf(m) === 'cloud'); if (only.length) { const r = await restore(only); if (r.failed.length) { const bad = new Set(r.failed.map(x => x.id)); list = list.filter(m => !bad.has(m.id)); } }
+  return each(list.filter(m => inCloud.has(m.id)), 'Taking out of the cloud', async m => { if (hasFile(m) && !await idb('readonly', s => s.get(m.id))) throw Error('The original is on another device, so it was left in the cloud.'); await store.delDoc(m.id); await wipe(m); inCloud.delete(m.id); const { file, small, said, asset, thumb, ...rest } = m; await save(rest); }); };
+
 function idb(mode, f, store = 'audio') {
   return new Promise((ok, no) => { const o = indexedDB.open('memoryverse', 2); o.onupgradeneeded = () => { for (const n of ['audio', 'docs']) if (!o.result.objectStoreNames.contains(n)) o.result.createObjectStore(n); }; o.onerror = () => no(o.error);
     o.onsuccess = () => { const d = o.result, t = d.transaction(store, mode), r = f(t.objectStore(store)); t.oncomplete = () => { d.close(); ok(r?.result); }; t.onerror = t.onabort = () => { d.close(); no(t.error); }; }; });
 }
 export async function fileOf(m) {
-  if (files.has(m.id)) return files.get(m.id); if (m.kind === 'chat') return null;
-  if (m.asset) { const r = await fetch('/_blob/' + m.asset); return r.ok ? r.blob() : null; }
-  const b = await idb('readonly', s => s.get(m.id)).catch(() => null); if (b) files.set(m.id, b); return b || null;
+  if (files.has(m.id)) return files.get(m.id);
+  const b = await idb('readonly', s => s.get(m.id)).catch(() => null) || (store && fileRef(m) ? await store.get(fileRef(m)) : null); if (b) files.set(m.id, b); return b || null;
 }
 export async function original(m) {
-  if (m.paint) return null; if (local.has(m.id)) return local.get(m.id); if (m.asset) return '/_blob/' + m.asset;
+  if (m.paint) return null; if (local.has(m.id)) return local.get(m.id); const w = !onDevice.has(m.id) && store && fileRef(m) && store.url(fileRef(m)); if (w) return w;
   const b = await fileOf(m).catch(() => null); if (!b) return null; const u = URL.createObjectURL(b); local.set(m.id, u); return u;
 }
 const thumbs = new Map();
-export const thumbURL = m => thumbs.get(m.id) || (m.thumb ? '/_blob/' + m.thumb : null);
+const small = m => m.small || (m.thumb ? { a: m.thumb } : null), fetching = new Map();
+export function thumbURL(m) { if (thumbs.has(m.id)) return thumbs.get(m.id); const r = small(m); return r && store ? store.url(r) : null; }
+/** For storage that cannot show a picture directly: fetches the small copy once. */
+export function thumbLater(m) { const r = small(m); if (!r || !store) return null; if (!fetching.has(m.id)) fetching.set(m.id, store.get(r).then(b => { const u = URL.createObjectURL(b); thumbs.set(m.id, u); return u; }).catch(() => { fetching.delete(m.id); return null; })); return fetching.get(m.id); }
 
 /* ---------- reading files ---------- */
 const hex = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join('');
@@ -133,7 +176,7 @@ async function pump() {
     try { const ids = await ingest(f, ctx); fresh.push(...ids); if (h && ids.length === 1 && memories.get(ids[0])?.kind !== 'chat') await idb('readwrite', s => s.put(h, ids[0] + ':h')).catch(() => {}); if (!ctx) sync.fresh.push(...ids); } catch (e) { sync.failed.push({ name: f.name, why: e?.message || 'Could not be read.', file: f, ctx }); }
     sync.queue.shift(); changed('data');
   }
-  pumping = false; usage(); if (prefs.faces) await scanFaces(); if (prefs.ai) readAll(); return fresh;
+  pumping = false; await sendLater(); if (prefs.faces) await scanFaces(); if (prefs.ai) readAll(); return fresh;
 }
 export function retry() { for (const x of sync.failed.splice(0)) add([x.file], x.ctx); }
 
@@ -187,13 +230,14 @@ async function ingest(f, ctx) {
   await keep(m, f, thumb && await toBlob(thumb)); sync.added++; changed('data', id); return [id];
 }
 /** Puts a memory in the sky at once; the upload catches up. */
+const later = new Set();
+async function sendLater() { const L = [...later].map(id => memories.get(id)).filter(Boolean); if (!L.length || sync.busy) return; later.clear(); const r = await backUp(L).catch(e => ({ failed: [{ name: 'Automatic backup', why: e.message }] })); if (r.failed.length) sync.note = `${r.failed[0].name}: ${r.failed[0].why} It is still safe on this device.`; changed('sync'); }
 async function keep(m, f, tb) {
   const id = m.id; if (tb) thumbs.set(id, URL.createObjectURL(tb)); if (f) { local.set(id, URL.createObjectURL(f)); files.set(id, f); } m._busy = true; memories.set(id, m); changed('data');
   try {
-    if (f && (!assets || m.kind === 'audio' || f.size > LIMIT)) { m.device = true; if (assets || sync.device) await idb('readwrite', s => s.put(f, id)).catch(() => { throw Error('this device has no room for the original.'); }); }
-    else if (f) m.asset = (await assets.upload(f)).id;
-    if (tb) { if (assets) m.thumb = (await assets.upload(tb)).id; else if (sync.device) await idb('readwrite', s => s.put(tb, id + ':t')); }
-    m._busy = false; await save(m);
+    if (sync.device) await idb('readwrite', s => { if (tb) s.put(tb, id + ':t'); return f ? s.put(f, id) : undefined; }).catch(() => { throw Error('this device has no room for the original.'); });
+    else if (store) { if (f) m.file = await store.put(f, id); if (tb) m.small = await store.put(tb, id + '-small'); inCloud.add(id); } // no room in this browser at all: the cloud is the only safe place
+    m._busy = false; await save(m); if (sync.device && store && wants(m)) later.add(id);
   } catch (e) { memories.delete(id); m._busy = false; throw Error('Not saved: ' + (e?.message || 'storage refused it.')); }
 }
 /** Details in the person's own words always win over anything AI wrote. */
@@ -202,12 +246,13 @@ export function told(m, note, fields) {
   for (const k of ['title', 'place', 'event', 'date']) if (fields?.[k]) { p[k] = fields[k]; p.src[k] = 'note'; } if (fields?.people?.length) { p.people = fields.people; p.src.people = 'note'; } return p;
 }
 async function chatIn(f, months, base) {
-  const name = tidy(f.name).replace(/^WhatsApp Chat (with|-)?\s*/i, '') || 'Conversation', out = []; let asset;
+  const name = tidy(f.name).replace(/^WhatsApp Chat (with|-)?\s*/i, '') || 'Conversation', out = [];
   for (const g of months) {
     const id = await hex(enc('chat:' + name + ':' + g.key)), old = memories.get(id); if (old && old.count >= g.count) { if (old.removed) { await setAside(id, false); out.push(id); } else sync.dupes++; continue; }
-    if (assets && !asset) asset = (await assets.upload(new Blob([f], { type: 'text/plain' }))).id;
-    const m = { ...base, ...(old ? { people: old.people, place: old.place, event: old.event, star: old.star, ai: old.ai } : { people: g.people }), id, kind: 'chat', title: name, date: g.date, count: g.count, text: g.text.slice(0, 6000), src: { date: 'chat', people: 'chat' }, status: 'new' }; if (asset) m.asset = asset;
-    await save(m); sync.added++; out.push(id); changed('data', id);
+    const m = { ...base, ...(old ? { people: old.people, place: old.place, event: old.event, star: old.star, ai: old.ai } : { people: g.people }), id, kind: 'chat', title: name, date: g.date, count: g.count, text: g.text.slice(0, 6000), src: { date: 'chat', people: 'chat' }, status: 'new' };
+    const whole = new Blob([g.text], { type: 'text/plain' }); m.size = whole.size; m.whole = true; if (old?.file) m.file = null; // the month's full words, kept beside the shorter copy used for searching
+    if (sync.device) await idb('readwrite', s => s.put(whole, id)); else if (store) { m.file = await store.put(whole, id); inCloud.add(id); } files.delete(id); local.delete(id); if (old && inCloud.has(id) && sync.device) { m.file = await store.put(whole, id); await store.del(fileRef(old) || {}).catch(() => {}); }
+    await save(m); if (sync.device && store && wants(m)) later.add(id); sync.added++; out.push(id); changed('data', id);
   } return out;
 }
 const tidy = n => { const s = n.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim(); return /^(img|dsc|vid|pxl|mvimg|screenshot|image|dscn|wa|aud|ptt)?[\s\-_\d.()wa]*$/i.test(s) ? '' : s.slice(0, 80); };
@@ -297,8 +342,11 @@ export const faceCount = () => [...memories.values()].reduce((n, m) => n + (m.fa
 export function agree(m, people) { if (!m.faces) return {}; return { faces: m.faces.map(f => f.n && !people.includes(f.n) ? { ...f, n: '', ok: false, no: [...(f.no || []), f.n] } : f) }; }
 
 /* ---------- the owner's own recorded voice ---------- */
-export async function setVoice(id, blob) { if (blob) await idb('readwrite', s => s.put(blob, id + ':v')); else await idb('readwrite', s => s.delete(id + ':v')); await update(id, { voice: !!blob }); }
-export const voiceOf = m => m.voice ? idb('readonly', s => s.get(m.id + ':v')).catch(() => null) : Promise.resolve(null);
+export async function setVoice(id, blob) {
+  const old = memories.get(id)?.said; let said = null; if (blob) await idb('readwrite', s => s.put(blob, id + ':v')); else await idb('readwrite', s => s.delete(id + ':v'));
+  if (blob && store && inCloud.has(id)) said = await store.put(blob, id + '-voice'); await update(id, { voice: !!blob, said }); if (old && old.k !== (said?.k ?? 0)) await store?.del(old).catch(() => {});
+}
+export const voiceOf = async m => m.voice ? await idb('readonly', s => s.get(m.id + ':v')).catch(() => null) || (m.said && store ? await store.get(m.said).catch(() => null) : null) : null;
 
 async function readOne(m) {
   if (m.sort && m.note) {
